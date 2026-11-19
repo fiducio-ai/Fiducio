@@ -26,12 +26,23 @@ def register_calibrator(calibrator_id: str) -> Callable[[T], T]:
     calibrator_id:
         Stable, unique identifier persisted in saved files. Changing it breaks
         backward compatibility of previously saved calibrators.
+
+    Notes
+    -----
+    Registering the same class again under another id adds an alias: both ids
+    resolve to the class, and the first id stays the one written to files.
     """
+    if not isinstance(calibrator_id, str) or not calibrator_id:
+        raise ValueError("calibrator_id must be a non-empty string")
 
     def decorator(cls: T) -> T:
         if calibrator_id in _REGISTRY and _REGISTRY[calibrator_id] is not cls:
             raise ValueError(f"calibrator id {calibrator_id!r} is already registered")
-        cls.calibrator_id = calibrator_id
+        # The first id stays canonical: later ids are aliases, and saving must
+        # keep writing an id that previous releases also resolve.
+        existing = cls.__dict__.get("calibrator_id")
+        if not existing or _REGISTRY.get(existing) is not cls:
+            cls.calibrator_id = calibrator_id
         _REGISTRY[calibrator_id] = cls
         return cls
 

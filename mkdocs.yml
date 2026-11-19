@@ -1,8 +1,11 @@
 site_name: Fiducio
 site_description: Model-agnostic post-hoc calibration for 2D and 3D semantic segmentation
 site_url: https://fiducio-ai.github.io/Fiducio/
+site_author: Fiducio Team
+copyright: Copyright (c) 2026 Fiducio Team
 repo_url: https://github.com/fiducio-ai/Fiducio
 repo_name: fiducio-ai/Fiducio
+edit_uri: edit/main/docs/
 
 theme:
   name: material

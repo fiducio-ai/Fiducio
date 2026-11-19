@@ -48,11 +48,12 @@ def to_tensor(
 
     Read-only NumPy arrays are copied first: ``torch.from_numpy`` warns on
     non-writeable buffers, which is fatal under the project's
-    warnings-as-errors test configuration. Complex inputs are rejected rather
-    than silently cast to real.
+    warnings-as-errors test configuration. Arrays with negative strides are
+    copied too, since ``torch.from_numpy`` cannot view them. Complex inputs are
+    rejected rather than silently cast to real.
     """
     if isinstance(x, np.ndarray):
-        if not x.flags.writeable:
+        if not x.flags.writeable or any(stride < 0 for stride in x.strides):
             x = x.copy()
         tensor = torch.from_numpy(x)
     elif torch.is_tensor(x):
@@ -152,9 +153,13 @@ def mean_human_response(
     if bool(((a < 0) | (a >= classes))[present].any()):
         raise ValueError(f"annotation labels must lie in [0, {classes - 1}]")
     counts = present.sum(dim=1)
-    proportions = torch.stack(
-        [((a == c) & present).sum(dim=1) for c in range(classes)], dim=1
-    ).float()
+    # Accumulate class by class: a single stack would hold C full int64
+    # volumes at once, which dominates peak memory on real segmentation volumes.
+    proportions = torch.zeros(
+        (a.shape[0], classes, *a.shape[2:]), dtype=torch.float32, device=a.device
+    )
+    for c in range(classes):
+        proportions[:, c] = ((a == c) & present).sum(dim=1)
     proportions /= counts.clamp_min(1).unsqueeze(1)
     return proportions, counts > 0
 
@@ -195,6 +200,8 @@ def validation_positions(
 def validate_mask(predictions: torch.Tensor, mask: torch.Tensor | None) -> None:
     """Require the exact spatial layout, never implicit broadcasting."""
     expected = (predictions.shape[0], *predictions.shape[2:])
+    if mask is not None and not torch.is_tensor(mask):
+        raise TypeError(f"mask must be a torch.Tensor or None, got {type(mask)!r}")
     if mask is not None and tuple(mask.shape) != expected:
         raise ValueError(f"mask must have shape {expected}; got {tuple(mask.shape)}")
 
@@ -263,8 +270,10 @@ def validate_predictions(
         raise ValueError("predictions contain non-finite values (nan/inf)")
     if not sums.numel():
         return num_classes
-    lo = float(at_valid(predictions.amin(dim=1)).min())
-    hi = float(at_valid(predictions.amax(dim=1)).max())
+    # ``.item()`` rather than ``float(...)``: the latter warns on tensors that
+    # still require grad, which is fatal under warnings-as-errors.
+    lo = at_valid(predictions.amin(dim=1)).min().item()
+    hi = at_valid(predictions.amax(dim=1)).max().item()
     if predictions.dtype == torch.float64 and max(-lo, hi) > torch.finfo(torch.float32).max:
         # Calibrators compute in float32, where these values would overflow.
         raise ValueError("predictions exceed the float32 range")
@@ -286,7 +295,7 @@ def validate_predictions(
             2
             * (torch.finfo(predictions.dtype).eps if predictions.dtype.is_floating_point else 0.0),
         )
-        if float(sums.sub_(1.0).abs_().max()) > atol:
+        if sums.sub_(1.0).abs_().max().item() > atol:
             if context == "targets":
                 raise ValueError("soft targets must sum to 1 along the class axis (dimension 1)")
             raise ValueError(

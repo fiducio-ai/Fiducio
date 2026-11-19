@@ -48,7 +48,7 @@ def resolve_stopping(
         optimizer other than ``"adam"`` (L-BFGS runs as a single optimizer call
         and cannot be interrupted between iterations).
     """
-    if not math.isfinite(float(min_delta)) or float(min_delta) < 0:
+    if isinstance(min_delta, bool) or not math.isfinite(float(min_delta)) or float(min_delta) < 0:
         raise ValueError("min_delta must be >= 0 and finite")
     if not 0.0 < float(lr_factor) < 1.0:
         raise ValueError("lr_factor must be in (0, 1)")
@@ -65,7 +65,7 @@ def resolve_stopping(
             raise ValueError(f"{name} must be > 0 and an integer")
     if patience is None and lr_patience is None:
         return None
-    if optimizer != "adam":
+    if str(optimizer).lower() != "adam":
         raise ValueError("early stopping (patience / lr_patience) requires optimizer='adam'")
     return StoppingRule(
         patience=None if patience is None else int(patience),

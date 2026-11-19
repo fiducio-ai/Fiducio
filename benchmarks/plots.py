@@ -122,7 +122,8 @@ def calibration(ok, mode, path):
         row[0].set_xlim(left=0)
     axes[0, 0].set_yticks(list(ypos.values()), list(ypos))
     fig.suptitle(
-        "Calibration quality, 4 classes (mean ± 95% CI over 10 seeds; dotted line: oracle ECE)",
+        f"Calibration quality, 4 classes (mean ± 95% CI over {int(ok.seed.nunique())} seeds; "
+        "dotted line: oracle ECE)",
         color=t["ink"],
         fontsize=12,
         x=0.01,
@@ -189,7 +190,8 @@ def scaling(sc, mode, path):
     _plain_log(axes[1].xaxis, [300, 500, 1000, 2000, 5000])
     axes[0].set_yticks(list(ypos.values()), list(ypos))
     fig.suptitle(
-        f"Scaling: hollow = {lo:,} voxels, filled = {hi:,} voxels (4 classes, 4 threads)",
+        f"Scaling: hollow = {lo:,} voxels, filled = {hi:,} voxels "
+        f"(4 classes, {int(sc.threads.iloc[0])} threads)",
         color=t["ink"],
         fontsize=12,
         x=0.01,

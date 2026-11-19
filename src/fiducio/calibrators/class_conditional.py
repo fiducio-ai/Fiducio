@@ -96,13 +96,15 @@ class _ClassConditionalBase(Calibrator):
         if self._positive_params:
             raw_floor = inverse_softplus(self.init_floor, self.device).item()
             raw_alpha = inverse_softplus(max(self.init_alpha, self.init_floor), self.device).item()
-            raw_mu = torch.full((c, k), raw_floor, device=self.device)
-            raw_b = torch.full((c, k, k), raw_floor, device=self.device)
+            raw_mu = torch.full((c, k), raw_floor, dtype=torch.float32, device=self.device)
+            raw_b = torch.full((c, k, k), raw_floor, dtype=torch.float32, device=self.device)
             eye = torch.eye(k, dtype=torch.bool, device=self.device)
             raw_b[:, eye] = raw_alpha
         else:
-            raw_mu = torch.zeros((c, k), device=self.device)
-            raw_b = torch.eye(k, device=self.device).unsqueeze(0).repeat(c, 1, 1)
+            raw_mu = torch.zeros((c, k), dtype=torch.float32, device=self.device)
+            raw_b = (
+                torch.eye(k, dtype=torch.float32, device=self.device).unsqueeze(0).repeat(c, 1, 1)
+            )
         self._raw_b = raw_b
         self._raw_mu = raw_mu
 
@@ -387,7 +389,10 @@ class OrderPreservingMatrixScaling(_ClassConditionalBase):
     Parameterised through non-negative gaps between consecutively ranked
     classes, which guarantees the full class ranking is preserved for every
     voxel in exact arithmetic, subject to floating-point ties and rounding.
-    Experts are optimized jointly by default; set
+    With ``input_type='probs'``, probabilities are floored at ``1e-12`` before
+    mapping (see ``safe_log``), so smaller scores are tied and
+    their relative order is not preserved. Experts are optimized jointly by
+    default; set
     ``independent_experts=True`` to fit each one in its own optimization loop.
     """
 

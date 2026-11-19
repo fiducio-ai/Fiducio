@@ -35,8 +35,9 @@ def _voxels(
     Metrics reduce over the class axis before selecting valid voxels, so large
     volumes are never copied into ``(N, C)`` rows. Predictions are validated
     only at unmasked positions that are not ``ignore_index`` for hard labels.
-    Labels at invalid voxels are replaced by 0 so they can be used as gather
-    indices; ``valid`` is ``None`` when every voxel is valid.
+    Hard labels at invalid voxels are replaced by 0 so they can be used as
+    gather indices; soft targets are returned as-is. ``valid`` is ``None`` when
+    every voxel is valid.
     """
     p = to_tensor(probs).detach()
     if not p.is_floating_point():
@@ -53,7 +54,9 @@ def _voxels(
         valid = torch.ones_like(p[:, 0], dtype=torch.bool)
     if bool(valid.all()):
         return p, y, None
-    return p, y.masked_fill(~valid.unsqueeze(1) if soft else ~valid, 0), valid
+    # Soft targets are only read through ``valid`` downstream, so zeroing invalid
+    # positions would copy the full (B, C, *spatial) distribution for no benefit.
+    return p, (y if soft else y.masked_fill(~valid, 0)), valid
 
 
 def _select(x: torch.Tensor, valid: torch.Tensor | None) -> torch.Tensor:

@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-19
+
+### Added
+
+- `save_calibrator` and `load_calibrator` accept `bytes` paths in addition to `str` and `Path`.
+- Registered third-party calibrators can persist plain Python values (numbers, strings) in their saved state.
+
+### Changed
+
+- Saving an unregistered `Calibrator` subclass now raises a clear error instead of writing the parent's registry id and reloading silently as the parent class.
+- Registering a class under a second calibrator id adds an alias; the first id remains canonical and is the one written to files.
+- Inference (`transform`, `predict_proba`, `decision_function`) processes large inputs in chunks. Results agree to floating-point rounding rather than bit-for-bit; a single very large image is still mapped whole.
+
+### Fixed
+
+- Calibrator parameters are created in float32 explicitly, so `torch.set_default_dtype(torch.float64)` no longer crashes matrix/class-conditional fits or makes vector scaling return float64 probabilities.
+- `fit()` now works inside `torch.no_grad()` and `torch.inference_mode()` blocks, and is bit-identical to a normal fit.
+- Loading a corrupt or truncated calibrator file always raises a clear `ValueError` instead of leaking `KeyError`, `struct.error` or `UnicodeDecodeError`.
+- `save_calibrator`/`load_calibrator` report empty or directory paths clearly; trailing separators are normalized.
+- NumPy arrays with negative strides (`np.flip`, reversed slices) are accepted by `fit`, `transform` and the metrics.
+- `validate_predictions` no longer warns on tensors that require grad; a non-tensor `mask` raises a clear `TypeError`.
+- Post-construction `optimizer="Adam"` honours `patience`/`lr_patience` like the constructor, and boolean `min_delta` values are rejected.
+- `diagnose` rejects a non-integer or < 1 `n_bins` with a clear error.
+- Routed per-class ECE intervals are NaN until at least two images carry the class; one image routed across several confidence bins used to produce a zero-width "95% CI".
+- Empty `DataLoader` batches no longer decide whether targets are hard or soft.
+- `ReliabilityReport` instances compare by value with `==`/`!=` instead of raising on their tensors.
+- Benchmark: `--sizes` values that are not multiples of 5,000 measure exactly that many voxels, and results record the measured count; figure titles use the actual seed/thread counts; macOS peak memory is converted correctly.
+- Benchmark page: the vector-scaling bias is unregularised by default; rare-class volume-bias/Dice wording and robustness failure notes match the committed results.
+
+### Performance
+
+- Inference (`transform`/`predict_proba`/`decision_function`) is chunked: on a `(8, 19, 256, 256)` batch, peak memory drops by 28–51% and CPU time by 19–43%. The finite-output check costs one per-voxel reduction instead of a full boolean copy, and masked output is filled in place.
+- `mean_human_response` peak memory drops from 289 MB to 75 MB (~3.9x) for 100 classes over 320k voxels.
+- Calibration metrics with soft targets and a mask no longer copy the full `(B, C, *spatial)` distribution: about 300 MB less per 512×512×32 image with 8 classes (~5.4 GB at 512³ with 10 classes).
+- `diagnose` soft-target class balance no longer builds a per-image `(N, C)` copy (measured 922 MB -> 815 MB on the stress case) and accumulates in float64.
+
+### Docs
+
+- Benchmark page states what is and is not measured, records versions with the results, names where Fiducio loses (slower fits than netcal, weaker temperature scaling under class bias, small rare-class Dice loss), and documents the competitor failure modes.
+- Landing page gains a calibrator comparison table, install/quickstart and the reliability before/after figure.
+- Guides and snippets re-verified against the current API; docstrings now state the 1e-6 temperature floor, the probability-vs-logit meaning of MSc invariance, and the 1e-12 `safe_log` floor.
+
+
 ## [0.5.0] - 2026-11-09
 
 ### Added

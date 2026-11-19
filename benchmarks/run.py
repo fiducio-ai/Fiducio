@@ -299,8 +299,10 @@ def child(a):
     torch.set_num_threads(a.threads)
     adapters.use_device(a.device)
     cls = adapters.ADAPTERS[a.method][0]
-    zc, yc, _ = data.simulate("over", 4, max(1, a.n // VOX), VOX, 0)
-    zt, _, _ = data.simulate("over", 4, max(1, a.n // VOX), VOX, 1)
+    n_cases = max(1, -(-a.n // VOX))  # ceil: VOX-sized cases, then cut to exactly n voxels
+    zc, yc, _ = data.simulate("over", 4, n_cases, VOX, 0)
+    zt, _, _ = data.simulate("over", 4, n_cases, VOX, 1)
+    zc, yc, zt = zc[: a.n], yc[: a.n], zt[: a.n]
     cls(4).fit(zc[:2000], yc[:2000])  # warm-up
     _sync(a.device)
     if a.device.startswith("cuda"):
@@ -315,9 +317,12 @@ def child(a):
         _sync(a.device)
         pred.append(time.perf_counter() - t)
     out = dict(
+        n=len(yc),  # measured voxels, which is what the row must report
         fit_s=statistics.median(fit),
         transform_s=statistics.median(pred),
-        peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        # ru_maxrss is KiB on Linux and bytes on macOS.
+        peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        / (2**20 if sys.platform == "darwin" else 1024),
     )
     if a.device.startswith("cuda"):
         out["peak_vram_mb"] = torch.cuda.max_memory_allocated() / 2**20
@@ -397,14 +402,17 @@ NOTES = """## Reading these results
   not the adaptive ACE of other work. Cross-check against netcal's ECE (4 classes only: its binary
   ECE measures P(class 1), a different quantity) and scikit-learn's log loss on the same probabilities: max |ΔECE| = {dece:.2e}, max |ΔNLL| = {dnll:.2e}.
 * **Differences are paired**: same seed, same cases. The interval is 1.96 standard errors over
-  seeds (a normal approximation; with 10 seeds the exact t multiplier is 2.26); each seed
-  redraws all cases, so it covers case-to-case variance.
+  seeds (a normal approximation; with the default 10 seeds the exact t multiplier is 2.26); each
+  seed redraws all cases, so it covers case-to-case variance.
 * **Input contract.** Fiducio and torch-uncertainty receive logits; netcal and dirichletcal receive
   `softmax(z)` in float64. dirichletcal runs on JAX, which computes in float32 unless x64 is
   enabled (probabilities differ by a few 1e-6 between the two modes).
 * **netcal pitfall.** With float32 probabilities `TemperatureScaling.fit` leaves T = 1 without a
   warning; the adapter casts to float64. Its `T` multiplies the logits, Fiducio's divides them.
-* **Defaults.** Each library runs with its default optimiser budget; no per-library tuning.
+* **Defaults.** Each library runs with its default optimiser budget and no per-library tuning.
+* **Version labels.** Versions are read from the installed distribution metadata when a row is
+  written. An editable install keeps the metadata from install time, so reinstall the package
+  before a run; the versions above belong to the numbers below.
 """
 
 
@@ -452,7 +460,9 @@ def report(a):
                 v.setdefault(r.lib, r.lib_version)
     hw = cal.iloc[0]
     out += [
-        "Versions: " + ", ".join(f"{k} {x}" for k, x in sorted(v.items())) + f", torch {hw.torch}. "
+        "Versions (recorded with the results): "
+        + ", ".join(f"{k} {x}" for k, x in sorted(v.items()))
+        + f", torch {hw.torch}. "
         f"Hardware: {hw.cpu}, {hw.cores} cores, {hw.threads} torch threads.",
         "",
     ]
@@ -496,9 +506,11 @@ def report(a):
         out.append("")
     out += [
         "Δ NLL compares each method with the matching Fiducio calibrator. In `bias`, Fiducio's "
-        "vector scaling fits a per-class bias (regularised by `mu_reg`) while torch-uncertainty's "
-        "`VectorScaler` has none, so its Δ NLL in that scenario measures capacity, not "
-        "implementation quality.",
+        "vector scaling fits an unregularised per-class bias (`mu_reg=0` by default) while "
+        "torch-uncertainty's `VectorScaler` has no bias term, so its Δ NLL in that scenario "
+        "measures capacity, not implementation quality. Fiducio's temperature scaling is among "
+        "the weakest there: it cannot remove the per-class shift, so the bias-aware methods "
+        "(Fiducio VS/MS/DC, torch-uncertainty MS and dirichletcal DC) reach a lower NLL.",
         "",
     ]
     bad = cal[cal["error"].notna()] if "error" in cal else cal.iloc[:0]
@@ -550,9 +562,10 @@ def report(a):
         "TS, CMSap and CMSop preserve the argmax in exact arithmetic (CMSop the full class order), "
         "so their Dice and argmax change are zero by construction, up to floating-point ties; "
         "VS, MS and DC can change the decision, so Dice is informative for them. In these runs the "
-        "preserving methods improve ECE but keep identity's volume bias, while VS, MS and DC change "
-        "the decision and reduce it; in `rare`, the decision-changing methods also lower Dice "
-        "slightly.",
+        "preserving methods improve ECE but keep identity's volume bias. In `bias`, VS, MS and DC "
+        "change the decision and reduce that bias almost to zero, gaining about 0.011 Dice; in "
+        "`rare` they barely move the already small bias and lose a few thousandths of Dice "
+        "against identity.",
         "",
     ]
     dsbad = ds[ds["error"].notna()] if "error" in ds else ds.iloc[:0]
@@ -579,8 +592,10 @@ def report(a):
         "NLL and ECE are medians over the successful seeds. Each fit-and-transform is bounded by "
         "an in-process SIGALRM deadline (not a fresh process, unlike the scaling axis), so a "
         "timeout is recorded per row. An `error` is the adapter/library combination, not "
-        "necessarily a library defect: torch-uncertainty's matrix scaler does not accept float64 "
-        "through this adapter, and dirichletcal rejects a missing class.",
+        "necessarily a library defect: torch-uncertainty's matrix scaler rejects float64 inputs "
+        "through this adapter, its vector scaler produces non-finite probabilities on saturated "
+        "logits (one seed of ten still passes), and dirichletcal rejects a calibration split "
+        "with a missing class.",
         "",
     ]
     for case in ROBUST_CASES:
@@ -625,7 +640,8 @@ def report(a):
 
     def scaling_table(frame):
         vram = "peak_vram_mb" in frame.columns
-        has_dev = "device" in frame.columns
+        # A CPU-only table needs no device column, and the committed CPU CSV predates it.
+        has_dev = "device" in frame.columns and bool((frame.device != "cpu").any())
         rows = [
             "| N | method |"
             + (" device |" if has_dev else "")
@@ -658,7 +674,12 @@ def report(a):
         "",
         "Fit times reflect each library's default optimiser budget: Fiducio's temperature scaling "
         "uses Adam with `max_iter=200`, which dominates its fit time at 1M voxels, while netcal's "
-        "default is much cheaper.",
+        "default is much cheaper. Fiducio is therefore not the fastest fitter: at 1M voxels its "
+        "calibrators take tens of seconds against under a second for netcal, though its peak "
+        "memory stays far below dirichletcal's. Torch methods run with the `--threads` count "
+        "(4 by default); the numpy/JAX baselines use their own thread pools, which the harness "
+        "does not restrict. Fit seconds cover `fit` only, after a 2 000-voxel warm-up, with "
+        "imports outside the timer; peak RSS is the whole process high-water mark.",
         "",
         f"The table reports medians over {int(sc.reps.iloc[0])} repetitions; the figures show no spread.",
         "",

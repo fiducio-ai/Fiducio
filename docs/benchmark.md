@@ -4,6 +4,8 @@ Fiducio against netcal, torch-uncertainty and dirichletcal on synthetic voxels. 
 
 Versions (recorded with the results): dirichletcal 0.5.3, fiducio 0.4.0, netcal 1.4.0, torch-uncertainty 0.13.0, torch 2.15.0+cpu. Hardware: Intel(R) Xeon(R) W-2225 CPU @ 4.10GHz, 8 cores, 4 torch threads.
 
+The timings and memory numbers were measured on Fiducio 0.4.0. Fiducio 0.6.0 changed inference chunking and parameter dtypes, so rerun the harness for current timings.
+
 ## Reading these results
 
 * **Synthetic data only.** Labels are drawn from `softmax(z)`; the model sees `a_i * z` (plus a class
@@ -369,6 +371,8 @@ means the capability was not tested for this page; "n/a" means no vector-scaling
 tested for that library.
 
 ## Reproduce
+
+Run from a repository checkout: `benchmarks/` is not shipped in the sdist.
 
 ```bash
 cd benchmarks

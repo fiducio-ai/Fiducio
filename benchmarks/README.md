@@ -40,10 +40,11 @@ install-time metadata, which does not follow source edits.
 
 `python run.py child` is internal: `scaling` spawns one per row so that memory
 and time are isolated. Use `--seeds`, `--sizes`, `--reps`, `--threads`,
-`--timeout`, `--cases`, `--methods`, `--device` and `--out` to shorten a run; the
-defaults reproduce the committed results on an idle machine with the pinned
-versions. `robustness` bounds each fit-and-transform with an in-process SIGALRM
-deadline rather than a fresh process.
+`--timeout`, `--device` and `--out` to shorten a run; `downstream` also takes
+`--cases` and `robustness` takes `--methods`. The defaults reproduce the
+committed results on an idle machine with the pinned versions. `robustness`
+bounds each fit-and-transform with an in-process SIGALRM deadline rather than a
+fresh process.
 
 `scaling --device cuda` runs the torch adapters (Fiducio and torch-uncertainty) on
 the GPU, synchronises before and after each timed call, and records peak VRAM next

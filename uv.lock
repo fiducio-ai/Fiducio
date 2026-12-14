@@ -804,7 +804,7 @@ requires-dist = [
     { name = "fiducio", extras = ["plots"], marker = "extra == 'all'" },
     { name = "fiducio", extras = ["plots"], marker = "extra == 'dev'" },
     { name = "matplotlib", marker = "extra == 'plots'", specifier = ">=3.5" },
-    { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6" },
+    { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.5" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'", specifier = ">=0.30" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },

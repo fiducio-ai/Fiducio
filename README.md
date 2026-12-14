@@ -38,7 +38,7 @@ uv add fiducio
 ```
 
 Requires Python ≥ 3.10 and PyTorch ≥ 2.10 (a security floor, see
-[installation](https://github.com/fiducio-ai/Fiducio/blob/main/docs/installation.md#why-pytorch-210)).
+[installation](https://github.com/fiducio-ai/Fiducio/blob/main/docs/installation.md#why-pytorch--210)).
 The core install depends only on `numpy` and `torch`. Optional extras:
 `fiducio[plots]` (matplotlib reliability diagrams), `fiducio[docs]`,
 `fiducio[dev]`, `fiducio[all]`.
@@ -232,8 +232,8 @@ remaining steps needed to reproduce the paper's experiments.
 The paper compares these calibrators on real segmentation benchmarks. The
 reliability diagrams below show uncalibrated ensemble pooling against the best
 calibrator per dataset; the protocol, datasets and metrics are in the paper.
-This repository ships the calibrators, not the fitted models or benchmark
-pipelines, so it does not regenerate these figures.
+This repository ships the calibrators, not the fitted models or the paper's
+experiment pipelines, so it does not regenerate these figures.
 
 ![Reliability diagrams from the paper on three datasets](https://raw.githubusercontent.com/fiducio-ai/Fiducio/main/docs/assets/paper_reliability.png)
 

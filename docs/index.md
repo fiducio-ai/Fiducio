@@ -43,7 +43,7 @@ differ in expressiveness, cost and what they guarantee.
 | [`TemperatureScaling`](calibrators.md) | `TS` | yes | argmax and full order | Start here: one scalar, cheapest |
 | [`EnsembleTemperatureScaling`](calibrators.md) | `ETS` | yes | argmax and full order | You combine several models |
 | [`VectorScaling`](calibrators.md) | `VS` | no | — | Per-class scale and bias suffice |
-| [`MatrixScaling`](calibrators.md) | `MS` | no | — | Most expressive; `C × C` parameters |
+| [`MatrixScaling`](calibrators.md) | `MS` | no | — | Full `C × C` affine map |
 | [`TranslationInvariantMatrixScaling`](calibrators.md) | `MSc` | yes | — | A matrix that respects logit shifts |
 | [`DirichletCalibration`](calibrators.md) | `DC` | yes | — | Matrix fitted on log-probabilities |
 | [`ClassConditionalMatrixScaling`](calibrators.md) | `CMS` / `CDC` | yes | — | One affine map per top class |
@@ -56,7 +56,7 @@ details, including binary isotonic calibration.
 
 ## Reliability before/after
 
-![Reliability before/after calibration](assets/reliability_before_after.png "Reliability diagrams before and after applying TemperatureScaling")
+![Reliability before/after calibration](assets/reliability_before_after.png "Reliability diagrams before and after applying TemperatureScaling and CMSop")
 
 ## A 30-second example
 

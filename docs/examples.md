@@ -89,3 +89,13 @@ both MHR-ECE and mean-rater-ECE, and saves the positive-class diagram to
 ```bash
 python examples/multi_rater_calibration.py
 ```
+
+## 6. README reliability figure
+
+[`examples/readme_figure.py`](https://github.com/fiducio-ai/Fiducio/blob/main/examples/readme_figure.py)
+regenerates `docs/assets/reliability_before_after.png`, the three-panel figure
+shown in the README and on the landing page. Needs `fiducio[plots]`.
+
+```bash
+python examples/readme_figure.py
+```

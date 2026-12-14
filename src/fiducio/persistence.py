@@ -16,8 +16,9 @@ is read with ``weights_only=True`` and onto CPU.
 
 from __future__ import annotations
 
+import math
+import numbers
 import os
-import pickle
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -32,7 +33,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 FORMAT_NAME = "fiducio-calibrator"
 FORMAT_VERSION = 1
 
-PathLike = str | os.PathLike[str]
+PathLike = str | bytes | os.PathLike[str] | os.PathLike[bytes]
 MapLocation = str | torch.device
 
 _logger = get_logger(__name__)
@@ -67,25 +68,43 @@ def _validate_state(
         }:
             k = classes if cid == "class_conditional_matrix_scaling" else classes - 1
             expected.update(raw_b=(classes, k, k), raw_mu=(classes, k))
-    template = calibrator._get_state()
-    if set(state) - set(template):
-        raise ValueError("unexpected saved state fields")
-    for key in template:
-        # row_sum was absent in pre-release MSc checkpoints.
-        if key not in state and not (
-            key == "row_sum" and cid == "translation_invariant_matrix_scaling"
-        ):
-            raise ValueError(f"missing saved parameter {key}")
+    builtin = type(calibrator).__module__.startswith("fiducio.")
+    try:
+        template: dict[str, Any] | None = calibrator._get_state()
+    except Exception:  # third-party state may only exist after fit
+        template = None
+    if template is not None:
+        if set(state) - set(template):
+            raise ValueError("unexpected saved state fields")
+        for key in template:
+            # row_sum was absent in pre-release MSc checkpoints.
+            if key not in state and not (
+                key == "row_sum" and cid == "translation_invariant_matrix_scaling"
+            ):
+                raise ValueError(f"missing saved parameter {key}")
     for name, value in state.items():
         if value is None:
-            if name in expected or (fitted and name != "row_sum"):
+            if name in expected or (fitted and builtin and name != "row_sum"):
                 raise ValueError(f"missing saved parameter {name}")
             continue
-        if name not in expected and not fitted and template.get(name) is None:
-            raise ValueError(f"unexpected parameter {name} on an unfitted calibrator")
         if (
-            not torch.is_tensor(value)
-            or value.layout != torch.strided
+            name not in expected
+            and not fitted
+            and builtin
+            and template is not None
+            and template.get(name) is None
+        ):
+            raise ValueError(f"unexpected parameter {name} on an unfitted calibrator")
+        if not torch.is_tensor(value):
+            # Plain Python values are part of the format; only the built-in
+            # layouts (and tensor-valued subclass defaults) must stay tensors.
+            if isinstance(value, numbers.Real) and not math.isfinite(value):
+                raise ValueError(f"saved parameter {name} must be finite")
+            if name in expected or (template is not None and torch.is_tensor(template.get(name))):
+                raise ValueError(f"saved parameter {name} must be a finite floating tensor")
+            continue
+        if (
+            value.layout != torch.strided
             or not value.is_floating_point()
             or not torch.isfinite(value.to(torch.float32)).all()
         ):
@@ -102,7 +121,9 @@ def _validate_state(
     if cid == "binary_isotonic_calibration" and fitted:
         x, y = state["x"], state["y"]
         if (
-            classes != 2
+            not torch.is_tensor(x)
+            or not torch.is_tensor(y)
+            or classes != 2
             or x.ndim != 1
             or y.shape != x.shape
             or x.numel() == 0
@@ -150,15 +171,22 @@ def save_calibrator(calibrator: Calibrator, path: PathLike) -> None:
     Parameters
     ----------
     calibrator:
-        A fitted (or at least constructed) :class:`fiducio.Calibrator`.
+        A fitted (or at least constructed) :class:`fiducio.Calibrator` whose
+        exact class is registered with :func:`fiducio.registry.register_calibrator`.
     path:
         Destination file. The ``.pt`` extension is conventional.
     """
-    if not getattr(calibrator, "calibrator_id", ""):
+    calibrator_id = getattr(calibrator, "calibrator_id", "")
+    try:
+        registered = get_calibrator_class(calibrator_id) if calibrator_id else None
+    except KeyError:
+        registered = None
+    if registered is not type(calibrator):
         raise ValueError(
-            f"{type(calibrator).__name__} has no registered calibrator_id and cannot be saved"
+            f"{type(calibrator).__name__} is not registered as a fiducio calibrator; "
+            "decorate it with register_calibrator() to make it saveable"
         )
-    path = os.fspath(path)
+    path = os.path.normpath(os.fsdecode(os.fspath(path)))
     if os.path.isdir(path):
         raise ValueError(f"calibrator path is a directory: {path}")
     directory = os.path.dirname(path)
@@ -169,7 +197,7 @@ def save_calibrator(calibrator: Calibrator, path: PathLike) -> None:
         "format": FORMAT_NAME,
         "format_version": FORMAT_VERSION,
         "fiducio_version": _fiducio_version(),
-        "calibrator_id": calibrator.calibrator_id,
+        "calibrator_id": calibrator_id,
         "config": calibrator.get_config(),
         "num_classes": calibrator.num_classes,
         "fitted": calibrator.is_fitted,
@@ -208,6 +236,7 @@ def load_calibrator(
     The payload is read exclusively with ``weights_only=True``, which restricts
     deserialization to tensors and basic Python types. Only load files you trust.
     """
+    path = os.path.normpath(os.fsdecode(os.fspath(path)))
     if not os.path.exists(path):
         raise FileNotFoundError(f"calibrator file not found: {path}")
     if not os.path.isfile(path):
@@ -231,7 +260,9 @@ def load_calibrator(
         raise RuntimeError(f"map_location={location!r} but CUDA is not available")
     try:
         payload = torch.load(os.fspath(path), map_location=location, weights_only=True)
-    except (pickle.UnpicklingError, EOFError, IndexError, RuntimeError) as exc:
+    except (OSError, TypeError):
+        raise
+    except Exception as exc:  # torch raises a zoo of types on corrupt archives
         raise ValueError(f"could not read Fiducio calibrator file: {path}") from exc
 
     if not isinstance(payload, dict) or payload.get("format") != FORMAT_NAME:

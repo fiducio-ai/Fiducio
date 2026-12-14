@@ -52,8 +52,10 @@ Calibrators subclass `fiducio.Calibrator` (or a shared helper base) and must:
 
 1. implement the calibration math on flattened `(N, C)` tensors so the same code
    works for 2D, 3D and general n-D inputs;
-2. register a **stable** `calibrator_id` via `@register_calibrator(...)` so that
-   `save` / `load_calibrator` round-trips work;
+2. register a **stable** `calibrator_id` via
+   `from fiducio.registry import register_calibrator` and
+   `@register_calibrator(...)` so that `save` / `load_calibrator` round-trips
+   work;
 3. implement `get_config`, `_get_state` and `_set_state` for persistence;
 4. ship type annotations and NumPy-style docstrings;
 5. come with tests covering 2D/3D, logits/probabilities, masks, `ignore_index`,

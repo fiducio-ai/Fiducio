@@ -2,8 +2,8 @@
 
 Labels are drawn from ``softmax(z)``; the model sees ``a_i * z + bias`` where
 ``a_i = a * exp(jitter * N(0, 1))`` varies per case, so voxels of one case share
-their miscalibration. With ``jitter=0`` and no bias the optimal temperature is
-exactly ``a``: that is the justness test of the temperature scalers.
+their miscalibration. With ``jitter=0`` and no bias the population-optimal
+temperature is exactly ``a``: that is the justness test of the temperature scalers.
 """
 
 from __future__ import annotations

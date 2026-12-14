@@ -35,7 +35,7 @@ from .calibrators import (
     TranslationInvariantMatrixScaling,
     VectorScaling,
 )
-from .diagnostics import ReliabilityReport, diagnose
+from .diagnostics import BoundaryStats, ClassStats, FailureStats, ReliabilityReport, diagnose
 from .metrics import (
     ReliabilityCurve,
     average_calibration_error,
@@ -100,6 +100,9 @@ __all__ = [
     # diagnostics
     "diagnose",
     "ReliabilityReport",
+    "BoundaryStats",
+    "ClassStats",
+    "FailureStats",
     # helpers
     "two_channel_from_binary",
     "mean_human_response",

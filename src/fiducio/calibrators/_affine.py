@@ -21,7 +21,9 @@ class _AffineCalibrator(Calibrator):
     * ``"diagonal"`` – ``W = diag(w)`` (vector scaling);
     * ``"matrix"`` – full ``W`` (matrix scaling / Dirichlet calibration);
     * ``"matrix_ti"`` – full ``W`` constrained so each row has the same sum, which
-      makes the map invariant to adding a constant to all input logits.
+      makes the map invariant to adding a constant to all input logits. The
+      common row sum itself only shifts every output logit of a voxel by the
+      same amount, so it does not change the probabilities.
 
     ``z`` is the canonical representation produced by the base class (logits for
     scaling methods, log-probabilities for Dirichlet calibration).
@@ -69,15 +71,17 @@ class _AffineCalibrator(Calibrator):
 
     def _init_params(self, num_classes: int) -> None:
         c = int(num_classes)
+        # Parameters are float32 regardless of torch's global default dtype.
+        dtype = torch.float32
         self._row_sum = None
         if self._mode == "diagonal":
-            self._weight = torch.ones(c, device=self.device)
+            self._weight = torch.ones(c, dtype=dtype, device=self.device)
         elif self._mode == "matrix_ti":
-            self._weight = torch.eye(c, device=self.device)[:, :-1]
-            self._row_sum = torch.tensor(1.0, device=self.device)
+            self._weight = torch.eye(c, dtype=dtype, device=self.device)[:, :-1]
+            self._row_sum = torch.tensor(1.0, dtype=dtype, device=self.device)
         else:
-            self._weight = torch.eye(c, device=self.device)
-        self._bias = torch.zeros(c, device=self.device)
+            self._weight = torch.eye(c, dtype=dtype, device=self.device)
+        self._bias = torch.zeros(c, dtype=dtype, device=self.device)
 
     def _effective_weight(self) -> torch.Tensor:
         assert self._weight is not None

@@ -19,12 +19,14 @@ pip install -r requirements.txt
 
 Run the commands from `benchmarks/`: `requirements.txt` installs the repository
 with `-e ..`, which pip resolves relative to the working directory. It pins the
-competitor versions, scikit-learn, pandas and matplotlib, and uses the PyTorch
-CPU index, so the install stays CPU-only. `torch-uncertainty[cpu]` supplies the
-torchvision and lightning imports its top-level package needs; they are not base
-dependencies. The pinned `torchvision` wheel exists for Linux and Windows; on
-macOS, drop that line and use the PyPI build. It is the only platform-specific
-pin.
+competitor versions, scikit-learn, pandas and matplotlib, plus the CPU torch
+build the committed timings used, and uses the PyTorch CPU index, so the install
+stays CPU-only. `torch-uncertainty[cpu]` supplies the torchvision and lightning
+imports its top-level package needs; they are not base dependencies. On macOS,
+drop the `+cpu` pins (`torch` and `torchvision`) and use the PyPI builds; they
+are the only platform-specific pins. Reinstall the editable package
+(`pip install -e ..`) before a run: the version written to the CSVs is the
+install-time metadata, which does not follow source edits.
 
 ## Commands
 
@@ -38,9 +40,11 @@ pin.
 
 `python run.py child` is internal: `scaling` spawns one per row so that memory
 and time are isolated. Use `--seeds`, `--sizes`, `--reps`, `--threads`,
-`--timeout`, `--cases`, `--methods`, `--device` and `--out` to shorten a run; the
-defaults reproduce the committed results. `robustness` bounds each fit-and-transform
-with an in-process SIGALRM deadline rather than a fresh process.
+`--timeout`, `--device` and `--out` to shorten a run; `downstream` also takes
+`--cases` and `robustness` takes `--methods`. The defaults reproduce the
+committed results on an idle machine with the pinned versions. `robustness`
+bounds each fit-and-transform with an in-process SIGALRM deadline rather than a
+fresh process.
 
 `scaling --device cuda` runs the torch adapters (Fiducio and torch-uncertainty) on
 the GPU, synchronises before and after each timed call, and records peak VRAM next
@@ -65,7 +69,10 @@ about 30–40 minutes.
 - `results/scaling.csv` — one row per method and voxel count, with library
   version, repetitions, hardware, `device` (`cpu` or `cuda`), `status` (`ok`,
   `timeout`, `oom`, `error`), median fit and transform times, peak RSS and, for
-  torch rows on a CUDA run, peak VRAM.
+  torch rows on a CUDA run, peak VRAM. `n` is the number of voxels actually
+  measured (the `--sizes` value, exact at any size); fit seconds cover `fit`
+  only, after a warm-up fit, with the process start and imports outside the
+  timer.
 - `results/scaling-gpu.csv` — the same rows for the committed RTX 3090 run
   (`scaling --device cuda`). `report` adds it as a separate GPU table when the
   file is present; its CPU rows are not comparable with the CPU table.
@@ -105,15 +112,19 @@ limitations:
 
 - Robustness cases are small and in-process. A SIGALRM deadline marks a slow fit
   as `timeout`; `oom` is caught from `MemoryError` / `torch.OutOfMemoryError`.
+  The scaling axis isolates each row in a subprocess and reads its peak RSS; a
+  row killed by the OS (exit signal 9) is recorded as `oom`, and a subprocess
+  that passes `--timeout` as `timeout`.
   The saturated case scales the logits so `softmax` underflows to exact 0/1; the
   float32/float64 case is about input dtype; the `netcal TS (raw dtype)` variant
   exposes netcal's float32 pitfall, which the main adapter masks by casting to
   float64.
 - CPU by default. Timings depend on the recorded hardware and thread count; peak
-  RSS includes the interpreter and imported libraries, and fit/transform times
-  exclude imports and the warm-up. With `--device cuda`, timings are synchronised
-  and peak VRAM is recorded for the torch adapters; netcal and dirichletcal stay on
-  the CPU, so only the torch libraries are compared on equal footing.
+  RSS includes the interpreter and imported libraries (in MiB on Linux and
+  macOS), and fit/transform times exclude imports and the warm-up. With
+  `--device cuda`, timings are synchronised and peak VRAM is recorded for the
+  torch adapters; netcal and dirichletcal stay on the CPU, so only the torch
+  libraries are compared on equal footing.
 - One process per scaling row: rows cannot share state, which makes memory and
   timeout results meaningful at the cost of process startup outside the measured
   window.

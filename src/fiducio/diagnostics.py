@@ -72,7 +72,8 @@ class BoundaryStats:
 
     ``low_bin_mass``/``high_bin_mass`` are the shares of valid voxels whose
     top-1 confidence falls in ``[0, 1/n_bins]`` and in
-    ``[(n_bins-1)/n_bins, 1]`` (the first bin includes 0, the last includes 1).
+    ``((n_bins-1)/n_bins, 1]`` (the first bin includes its upper edge, the last
+    excludes its lower edge).
     ``*_bin_gap`` is their mean confidence minus mean accuracy, so a positive
     value is over-confidence. ``ece_contribution`` is exactly the part of the
     report's ``ece`` that these two bins contribute, in ``[0, 1]``; it is
@@ -218,6 +219,10 @@ class ReliabilityReport:
     __str__ = summary
     __repr__ = summary
 
+    def __eq__(self, other: object) -> bool:
+        """Compare reports by value; ``to_dict`` makes tensors and NaN comparable."""
+        return isinstance(other, ReliabilityReport) and self.to_dict() == other.to_dict()
+
     def to_dict(self) -> dict[str, Any]:
         """JSON-serializable dictionary (NaN becomes ``None``)."""
         out: dict[str, Any] = _clean(dataclasses.asdict(self) | {"bias": self.bias})
@@ -356,7 +361,7 @@ def _boundary_stats(pooled: torch.Tensor, total: float) -> BoundaryStats:
 def _move_to_device(value: Any, device: torch.device) -> Any:
     """Move tensors in a model input (tensor, list, tuple or dict) to ``device``."""
     if torch.is_tensor(value):
-        return value.to(device)
+        return value.to(device, non_blocking=True)
     if isinstance(value, dict):
         return {k: _move_to_device(v, device) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -385,11 +390,12 @@ class _Accumulator:
     brier_sum: list[float] = field(default_factory=list)
     n_valid: list[int] = field(default_factory=list)
     n_saturated: list[int] = field(default_factory=list)
-    label_counts: list[torch.Tensor] = field(default_factory=list)
     soft: bool | None = None
 
     def add(self, x: torch.Tensor, y: torch.Tensor, mask: torch.Tensor | None) -> None:
         """Accumulate one validated batch ``(B, C, *spatial)`` / ``(B, *spatial)``."""
+        if x.shape[0] == 0:  # an empty batch must not decide the target kind
+            return
         soft = y.shape == x.shape
         if self.soft is None:
             self.soft = soft
@@ -438,10 +444,7 @@ class _Accumulator:
         )
         self.brier_sum.append(n * brier_score(p, yi, mi, self.ignore_index) if n > 0 else 0.0)
         self.n_saturated.append(int((p.max(dim=1).values[valid] > _SATURATION).sum()))
-        if soft:
-            # Expected class counts: a soft target may split a voxel across classes.
-            self.label_counts.append(yi.movedim(1, -1)[valid].sum(0))
-        else:
+        if not soft:
             joint = yi[valid] * self.num_classes + pred[valid]
             self.confusion.append(
                 torch.bincount(joint, minlength=self.num_classes**2).view(self.num_classes, -1)
@@ -537,6 +540,9 @@ def diagnose(
     device:
         Device for the DataLoader path's batches (default: the device of the model's
         first parameter, otherwise CPU). Ignored for tensor inputs.
+    n_bins:
+        Number of equal-width confidence bins for ECE and the reliability curve
+        (default 15), an integer >= 1.
     class_names, image_ids:
         Optional display names (default: indices).
     background_class:
@@ -588,6 +594,9 @@ def diagnose(
     ignore_index = int(ignore_index)
     if input_type not in ("logits", "probs"):
         raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")
+    if isinstance(n_bins, bool) or not isinstance(n_bins, numbers.Integral) or n_bins < 1:
+        raise ValueError("n_bins must be an integer >= 1")
+    n_bins = int(n_bins)
     for name, value in (
         ("n_boot", n_boot),
         ("n_worst", n_worst),
@@ -741,7 +750,8 @@ def diagnose(
         boot_class = torch.einsum("rb,bckj->rckj", w, class_s)
         boot_routed = torch.einsum("rb,bckj->rckj", w, routed_s)
         class_ece_ci = [_ci(_ece(boot_class[:, c])) for c in range(num_classes)]
-        routed_images = (routed_s[..., 0] > 0).sum(dim=(0, 2))  # (C,) images with routed voxels
+        # Count images, not (image, bin) pairs: one image can route several bins.
+        routed_images = (routed_s[..., 0].sum(dim=2) > 0).sum(dim=0)  # (C,)
         routed_ece_ci = [
             _ci(_ece(boot_routed[:, c])) if int(routed_images[c]) >= 2 else NAN_CI
             for c in range(num_classes)
@@ -752,10 +762,11 @@ def diagnose(
     # --- Dice, failures -------------------------------------------------------------------
     if soft:
         # Hard-label Dice is undefined for class distributions; do not invent a soft Dice.
-        dice = torch.full((n_images, num_classes), float("nan"))
-        mean_dice = torch.full((n_images,), float("nan"))
-        pooled_dice = torch.full((num_classes,), float("nan"))
-        label_totals = torch.stack(acc.label_counts).sum(0)  # (C,) expected mass
+        dice = torch.full((n_images, num_classes), float("nan"), dtype=torch.float64)
+        mean_dice = torch.full((n_images,), float("nan"), dtype=torch.float64)
+        pooled_dice = torch.full((num_classes,), float("nan"), dtype=torch.float64)
+        # Expected class mass, already summed in float64 by the class curves.
+        label_totals = class_s[..., 2].sum(dim=(0, 2))  # (C,)
         pred_totals = routed_s[..., 0].sum(dim=(0, 2))  # (C,) argmax counts
     else:
         assert conf is not None
@@ -920,12 +931,12 @@ def _warnings(
         else:
             if c.label_fraction < min_class_fraction:
                 out.append(
-                    f"class '{c.name}' is rare ({c.label_voxels} voxels, "
+                    f"class '{c.name}' is rare ({c.label_voxels:g} voxels, "
                     f"{100 * c.label_fraction:.2f}% of labels): its estimates are noisy"
                 )
             elif c.label_voxels < min_class_voxels:
                 out.append(
-                    f"class '{c.name}' has only {c.label_voxels} voxels in the labels "
+                    f"class '{c.name}' has only {c.label_voxels:g} voxels in the labels "
                     f"({100 * c.label_fraction:.2f}%): its estimates are noisy"
                 )
             if c.pred_voxels < min_class_voxels:

@@ -121,7 +121,8 @@ def synthetic(n: int, size: int, seed: int) -> tuple[torch.Tensor, torch.Tensor]
     radius = size * 0.2
     labels = torch.ones(n, size, size, dtype=torch.long)  # background
     labels[dist < radius] = 0  # pet
-    labels[(dist >= radius) & (dist < radius + 2)] = 2  # boundary
+    # A 3 px ring is the widest the tiny 32x32 smoke model still learns reliably.
+    labels[(dist >= radius) & (dist < radius + 3)] = 2  # boundary
     signal = torch.zeros(n, 3, size, size) + (labels[:, None] == 0).float()
     return signal + torch.randn(n, 3, size, size, generator=g), labels
 
@@ -215,7 +216,7 @@ def main() -> None:
     if args.size % 4 or args.n_images < 8:
         parser.error("--size must be a multiple of 4 and --n-images at least 8")
     if args.smoke:
-        args.n_images, args.size, args.epochs = 90, 32, 2
+        args.n_images, args.size, args.epochs = 90, 32, 8
 
     torch.manual_seed(0)
     if args.smoke:

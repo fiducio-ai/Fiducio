@@ -49,11 +49,13 @@ class TranslationInvariantMatrixScaling(_AffineCalibrator):
 
     The matrix ``W`` is constrained so that every row has the same learned sum. Because
     ``softmax`` ignores constant shifts of its input, this makes the calibrated
-    output invariant to adding the same constant to every input logit
-    (``g(z + c·1) = g(z)``). The first ``C-1`` columns and the common row sum
-    are optimized, with the final column reconstructed. Initialization is the
-    identity and regularization uses the reconstructed matrix, matching the
-    research MSc parameterization.
+    probabilities invariant to adding the same constant to every input logit
+    (``g(z + c·1) = g(z)``); ``decision_function`` logits move by a common
+    per-voxel constant. The learned common row sum only produces that constant
+    shift, so it does not change the probabilities. The first ``C-1`` columns and
+    the common row sum are optimized, with the final column reconstructed.
+    Initialization is the identity and regularization uses the reconstructed
+    matrix, matching the research MSc parameterization.
 
     Parameters are identical to :class:`MatrixScaling`.
     """

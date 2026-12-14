@@ -126,7 +126,8 @@ calibration set.
 
 - **Start with `TemperatureScaling`.** It has a single parameter, is very hard to
   overfit, preserves the argmax up to floating-point ties and rounding, and is a
-  useful baseline for over- or under-confidence.
+  useful baseline for over- or under-confidence. Its temperature is constrained
+  to `[1e-6, inf)`; a smaller `init_temperature` is raised to that floor.
 - **Need per-class flexibility?** Try `VectorScaling`, then `MatrixScaling`. Use
   the off-diagonal/bias regularisation (`lambda_reg`, `mu_reg`) when the number
   of classes is large relative to the calibration set, to avoid overfitting.

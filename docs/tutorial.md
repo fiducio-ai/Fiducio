@@ -81,9 +81,9 @@ field. On this run the model is slightly over-confident (ECE 0.013) and no image
 fails, so there is nothing to remove from the calibration set. Image 187, the
 lowest, still has a mean Dice of 0.14 and is the first one to inspect. No class
 is rare, and every class is predicted on over 100 000 voxels, so a
-class-conditional calibrator has enough data per class. The two warnings about a
-class predicted where it is absent concern one image each, the kind of case this
-report is meant to surface.
+class-conditional calibrator has enough data per class. The report also flags
+classes predicted where they are absent (one image each), the kind of case it is
+meant to surface.
 
 ## 4. Fit on the calibration split only
 

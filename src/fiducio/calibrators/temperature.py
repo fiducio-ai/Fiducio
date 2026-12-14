@@ -19,6 +19,13 @@ class TemperatureScaling(Calibrator):
     The simplest post-hoc calibrator. It preserves class ordering in exact
     arithmetic; floating-point ties and rounding can change an argmax.
 
+    The temperature is constrained to ``[1e-6, inf)``: a smaller
+    ``init_temperature`` is raised to ``1e-6`` and fitting cannot return below
+    that floor. For an extreme optimum (a very large temperature on noisy
+    labels) the default Adam budget may stop early because each step moves the
+    parameter by at most about ``lr``; use ``optimizer='lbfgs'`` or a larger
+    ``max_iter`` then.
+
     Parameters
     ----------
     init_temperature:
@@ -85,7 +92,7 @@ class TemperatureScaling(Calibrator):
         return {"init_temperature": self.init_temperature, **self._optimizer_config()}
 
     def _get_state(self) -> dict[str, Any]:
-        return {"temperature": torch.tensor(float(self.temperature))}
+        return {"temperature": torch.tensor(float(self.temperature), dtype=torch.float32)}
 
     def _set_state(self, state: dict[str, Any]) -> None:
         value = state.get("temperature")

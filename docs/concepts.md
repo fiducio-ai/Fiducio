@@ -111,6 +111,11 @@ The nine parametric calibrators are fitted by gradient descent and expose an
 `max_iter=200`; L-BFGS: `lr=1.0`, `max_iter=100`; the class-conditional
 calibrators keep `lr=0.01` for Adam), and can be overridden explicitly.
 
+`fit` can be called inside a `torch.no_grad()` or `torch.inference_mode()`
+evaluation block: gradients are enabled internally, and the result is identical
+to a normal fit. Inference (`transform`, `decision_function`) never builds a
+graph.
+
 ## Early stopping
 
 With `optimizer="adam"` (the default), every parametric calibrator can stop on a
@@ -178,8 +183,9 @@ Fitting holds predictions and **all valid voxels** in memory; there is no
 streaming or batched optimizer. Isotonic fitting additionally sorts the valid
 scores. For large 3D data, use a representative subset or a region-of-interest
 mask, and record the sampling policy. A foreground-balanced sample changes the
-target voxel population and may not calibrate complete volumes. Apply
-`transform` one case at a time when inference memory is limited.
+target voxel population and may not calibrate complete volumes. `transform` maps
+large inputs in chunks; `BinaryIsotonicCalibration` still maps the whole input,
+so apply it one case at a time when inference memory is limited.
 
 ## Behaviour before `fit`
 

@@ -55,8 +55,10 @@ class EnsembleTemperatureScaling(Calibrator):
     calibrated probabilities never strictly invert the input order. In float32
     the mixture can round to exact ties, most visibly once ``w2`` (the uniform
     component) dominates; ``argmax`` then resolves ties by class index and may
-    differ from the uncalibrated argmax. Treat the guarantee as order
-    preservation up to floating-point ties.
+    differ from the uncalibrated argmax. With ``input_type='probs'`` the
+    documented ``safe_log`` floor (``1e-12``) also merges smaller probabilities.
+    Treat the guarantee as order preservation up to floating-point ties and that
+    floor. Stage 1 constrains the temperature to ``[1e-6, inf)``.
 
     References
     ----------
@@ -91,7 +93,9 @@ class EnsembleTemperatureScaling(Calibrator):
         self.optimizer, self.lr, self.max_iter = resolve_optimizer(optimizer, lr, max_iter)
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
         self.temperature: float = float(init_temperature)
-        self.weights: torch.Tensor = torch.tensor([1.0, 0.0, 0.0], device=self.device)
+        self.weights: torch.Tensor = torch.tensor(
+            [1.0, 0.0, 0.0], dtype=torch.float32, device=self.device
+        )
 
     def _fit_weights(self, z_flat: torch.Tensor, y_flat: torch.Tensor, num_classes: int) -> None:
         temperature = max(self.temperature, _T_EPS)
@@ -180,7 +184,7 @@ class EnsembleTemperatureScaling(Calibrator):
 
     def _get_state(self) -> dict[str, Any]:
         return {
-            "temperature": torch.tensor(float(self.temperature)),
+            "temperature": torch.tensor(float(self.temperature), dtype=torch.float32),
             "weights": self.weights.detach().cpu(),
         }
 

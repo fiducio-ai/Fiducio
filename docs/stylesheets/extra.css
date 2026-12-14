@@ -12,3 +12,9 @@
   --md-accent-fg-color: #8cbcff;
   --md-accent-fg-color--transparent: rgba(140, 188, 255, 0.1);
 }
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 2px;
+}

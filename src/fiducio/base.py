@@ -10,7 +10,6 @@ import torch
 import torch.nn.functional as F
 
 from .utils import (
-    apply_mask_to_probabilities,
     flatten_valid,
     resolve_device,
     safe_log,
@@ -22,6 +21,10 @@ from .utils.stopping import StoppingRule, resolve_stopping
 from .utils.tensors import prepare_targets, validation_positions
 
 DeviceLike = str | torch.device
+
+#: Transform maps at most this many score elements at a time (16 MiB in
+#: float32) so peak memory follows the chunk, not the volume. Maps are voxelwise.
+_CHUNK_ELEMS = 1 << 22
 
 
 class NotFittedError(RuntimeError):
@@ -104,6 +107,7 @@ class Calibrator(ABC):
     lr_factor: float = 0.1
     _stopping: StoppingRule | None = None
     #: set by gradient-fitted subclasses; read by :meth:`_refresh_stopping`.
+    #: Assigning it after construction keeps the current ``lr``/``max_iter``.
     optimizer: str = "adam"
     lr: float
     max_iter: int
@@ -118,6 +122,8 @@ class Calibrator(ABC):
         """Number of classes seen at fit time, or ``None`` before fitting."""
         return self._num_classes
 
+    @torch.inference_mode(False)
+    @torch.enable_grad()
     def fit(
         self,
         predictions: Any,
@@ -129,6 +135,10 @@ class Calibrator(ABC):
         val_mask: Any | None = None,
     ) -> Calibrator:
         """Fit the calibrator on a labelled calibration set.
+
+        ``fit`` works inside ``torch.inference_mode()`` / ``torch.no_grad()``:
+        preprocessing tensors must not become inference tensors, which cannot be
+        marked as requiring gradients by the optimizer.
 
         Parameters
         ----------
@@ -200,12 +210,31 @@ class Calibrator(ABC):
         torch.Tensor
             Calibrated probabilities, always in ``float32`` (calibrators compute
             in float32, so ``float64`` inputs do not yield ``float64`` outputs).
+
+        Notes
+        -----
+        Large inputs are mapped in batch chunks to bound peak memory; the result
+        is independent of the chunking up to floating-point rounding.
         """
         if not self._fitted:
             raise NotFittedError("call fit() before transform()")
-        logits, msk = self._calibrated_logits(predictions, mask)
-        probs = F.softmax(logits, dim=1)
-        return apply_mask_to_probabilities(probs, msk)
+        with torch.no_grad():
+            preds, msk = self._validate_inputs(predictions, mask)
+            bounds = _chunk_bounds(preds)
+            out: torch.Tensor | None = None
+            for start, end in bounds:
+                chunk_mask = None if msk is None else msk[start:end]
+                chunk = F.softmax(self._map_checked(preds[start:end], chunk_mask), dim=1)
+                if chunk_mask is not None:
+                    # Fresh softmax output: masking in place avoids a full copy.
+                    chunk.masked_fill_(~chunk_mask.unsqueeze(1), 0.0)
+                if out is None:
+                    if len(bounds) == 1:  # common case: the chunk is the result
+                        return chunk
+                    out = chunk.new_empty(preds.shape)
+                out[start:end] = chunk
+            assert out is not None
+            return out
 
     def predict_proba(self, predictions: Any, mask: Any | None = None) -> torch.Tensor:
         """Alias for :meth:`transform`; returns calibrated probabilities."""
@@ -222,8 +251,19 @@ class Calibrator(ABC):
         """
         if not self._fitted:
             raise NotFittedError("call fit() before decision_function()")
-        logits, _ = self._calibrated_logits(predictions, None)
-        return logits
+        with torch.no_grad():
+            preds, _ = self._validate_inputs(predictions, None)
+            bounds = _chunk_bounds(preds)
+            out: torch.Tensor | None = None
+            for start, end in bounds:
+                chunk = self._map_checked(preds[start:end], None)
+                if out is None:
+                    if len(bounds) == 1:  # common case: the chunk is the result
+                        return chunk
+                    out = chunk.new_empty(preds.shape)
+                out[start:end] = chunk
+            assert out is not None
+            return out
 
     def fit_transform(
         self,
@@ -410,20 +450,38 @@ class Calibrator(ABC):
             return safe_log(predictions)
         return F.log_softmax(predictions, dim=1)
 
-    def _calibrated_logits(
+    def _validate_inputs(
         self, predictions: Any, mask: Any | None
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """Validate inputs and return calibrated logits (no autograd graph)."""
+        """Prepare and validate inputs once, before any chunk is mapped."""
         preds, _, msk = self._prepare(predictions, None, mask, with_targets=False)
         validate_predictions(
             preds, input_type=self.input_type, expected_num_classes=self._num_classes, mask=msk
         )
-        with torch.no_grad():
-            canonical = self._to_canonical(preds)
-            logits = self._map_logits(canonical)
+        return preds, msk
+
+    def _map_checked(self, chunk: torch.Tensor, chunk_mask: torch.Tensor | None) -> torch.Tensor:
+        """Map one chunk to calibrated logits and reject non-finite valid voxels."""
+        logits = self._map_logits(self._to_canonical(chunk))
+        # A finite sum over the class axis proves the voxel finite; on overflow
+        # (or nan/inf) fall back to the exact elementwise check.
+        sums = logits.sum(dim=1)
+        if chunk_mask is not None:
+            sums = sums[chunk_mask]
+        if not torch.isfinite(sums).all():
             finite = torch.isfinite(logits).all(dim=1)
-            if msk is not None:
-                finite = finite[msk]
+            if chunk_mask is not None:
+                finite = finite[chunk_mask]
             if not bool(finite.all()):
                 raise ValueError("calibration produced non-finite logits (numerical overflow)")
-        return logits, msk
+        return logits
+
+
+def _chunk_bounds(predictions: torch.Tensor) -> tuple[tuple[int, int], ...]:
+    """Batch slices small enough to map without holding a whole volume."""
+    # shortcut: batch-axis chunks only; a single huge batch item is still mapped
+    # whole, split spatial axes if that becomes a real peak.
+    batch = int(predictions.shape[0])
+    per_item = max(1, predictions.numel() // batch) if batch else 1
+    step = max(1, _CHUNK_ELEMS // per_item)
+    return tuple((start, min(start + step, batch)) for start in range(0, batch, step)) or ((0, 0),)

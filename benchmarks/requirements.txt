@@ -6,6 +6,8 @@
 # provides a torchvision build matching the CPU PyTorch used for the timings.
 --extra-index-url https://download.pytorch.org/whl/cpu
 -e ..
+# The build the committed CPU timings were measured with; drop it for a CUDA build.
+torch==2.15.0+cpu
 netcal==1.4.0
 torch-uncertainty[cpu]==0.13.0
 torchvision==0.29.2+cpu

@@ -63,6 +63,11 @@ def test_pooled_metrics_match_the_global_functions():
     assert report.metrics["brier"][0] == pytest.approx(brier_score(probs, labels, mask), rel=1e-6)
     assert report.n_valid == int((mask & (labels != -100)).sum())
     assert int(report.curve.bin_counts.sum()) == report.n_valid
+    assert len(report.classes) == 4
+    assert tuple(report.image_dice.shape) == (6, 4)
+    assert len(report.curve.bin_counts) == report.n_bins
+    assert set(report.metrics) == {"ece", "nll", "brier", "gap"}
+    assert all(len(interval) == 3 for interval in report.metrics.values())
 
 
 def test_probs_input_matches_logits_input():
@@ -185,6 +190,25 @@ def test_bootstrap_is_deterministic_and_brackets_the_estimate():
         # The ECE interval can miss its estimate (see the docstring), so only check order.
         assert math.isfinite(lo) and lo <= hi, key
     assert diagnose(logits, labels, seed=4).metrics["ece"] != a.metrics["ece"]
+
+
+def test_repeated_calls_do_not_mutate_their_inputs():
+    logits, labels = noisy_logits(scale=2.0)
+    logits = logits.clone()
+    labels = labels.clone()
+    original_logits, original_labels = logits.clone(), labels.clone()
+    first = diagnose(logits, labels, n_boot=20, seed=2)
+    second = diagnose(logits, labels, n_boot=20, seed=2)
+    assert first.to_dict() == second.to_dict()
+    assert torch.equal(logits, original_logits) and torch.equal(labels, original_labels)
+
+
+def test_reports_compare_by_value():
+    logits, labels = noisy_logits(scale=2.0)
+    report = diagnose(logits, labels, n_boot=20, seed=1)
+    assert report == diagnose(logits, labels, n_boot=20, seed=1)
+    assert report != diagnose(logits, labels, n_boot=20, seed=2)
+    assert report != "not a report"
 
 
 def test_to_dict_is_strict_json_and_text_names_the_classes():
@@ -342,6 +366,9 @@ def test_class_and_routed_statistics_match_the_reference_metrics():
         assert stats.label_voxels == int((valid & (labels == c)).sum())
         inter = int((routed & (labels == c)).sum())
         assert stats.dice == pytest.approx(2 * inter / (stats.label_voxels + stats.pred_voxels))
+    # Every valid voxel contributes to exactly one label class and one prediction.
+    assert sum(stats.label_voxels for stats in report.classes) == report.n_valid
+    assert sum(stats.pred_voxels for stats in report.classes) == report.n_valid
 
 
 def test_ignore_index_must_be_an_int():
@@ -473,6 +500,51 @@ def test_soft_targets_and_bootstrap_give_per_class_intervals():
     assert all(math.isnan(c.dice_ci[0]) for c in a.classes)
 
 
+def test_soft_label_mass_keeps_full_precision_and_never_materialises_n_c():
+    logits, _ = synthetic_logits((6, 4, 12, 12), seed=14)
+    soft = to_probs(logits)
+    mask = torch.ones(6, 12, 12, dtype=torch.bool)
+    mask[1, 3:5] = False
+    mask[2, 0, 0] = False
+    report = diagnose(logits, soft, mask=mask, n_boot=0)
+    # Computed from the float64 class statistics, not a float32 (N, C) copy.
+    for c, stats in enumerate(report.classes):
+        assert stats.label_voxels == pytest.approx(
+            float(soft[:, c][mask].double().sum()), rel=1e-12
+        )
+    assert report.image_dice.dtype == torch.float64
+
+
+def test_soft_targets_ignore_nan_padding_under_the_mask():
+    logits, _ = synthetic_logits((4, 3, 8, 8), seed=15)
+    soft = to_probs(logits)
+    mask = torch.ones(4, 8, 8, dtype=torch.bool)
+    mask[1, 0, 0] = False
+    padded = soft.clone()
+    padded[1, :, 0, 0] = float("nan")
+    clean = diagnose(logits, soft, mask=mask, n_boot=0)
+    report = diagnose(logits, padded, mask=mask, n_boot=0)
+    assert report.to_dict() == clean.to_dict()
+    assert report.n_valid == int(mask.sum())
+
+
+def test_one_hot_soft_targets_match_hard_metrics_but_stay_soft():
+    logits, labels = synthetic_logits((5, 3, 8, 8), seed=16)
+    onehot = torch.nn.functional.one_hot(labels, 3).permute(0, 3, 1, 2).float()
+    soft = diagnose(logits, onehot, n_boot=0)
+    hard = diagnose(logits, labels, n_boot=0)
+    for key in ("ece", "nll", "brier", "gap"):
+        assert soft.metrics[key][0] == pytest.approx(hard.metrics[key][0], abs=1e-6)
+    for a, b in zip(soft.classes, hard.classes, strict=True):
+        assert a.class_ece == pytest.approx(b.class_ece, abs=1e-6)
+        assert a.routed_ece == pytest.approx(b.routed_ece, abs=1e-6)
+        assert a.label_voxels == b.label_voxels
+        assert a.pred_voxels == b.pred_voxels
+    assert soft.soft_targets is True and math.isnan(soft.classes[0].dice)
+    assert hard.soft_targets is False and 0.0 <= hard.classes[0].dice <= 1.0
+    assert soft.n_valid == hard.n_valid
+
+
 # --- model + DataLoader ---------------------------------------------------------------
 
 
@@ -502,6 +574,17 @@ def test_loader_mask_is_used_and_probs_input_matches():
     assert report.to_dict() == diagnose(probs, labels, input_type="probs", n_boot=0).to_dict()
 
 
+def test_loader_honours_ignore_index_like_the_tensor_path():
+    logits, labels = noisy_logits(n_images=8, scale=2.0)
+    labels = labels.clone()
+    labels[0, :2] = -100
+    labels[4, 3, 3] = -100
+    loader = DataLoader(TensorDataset(logits, labels), batch_size=3)
+    streamed = diagnose(IdentityModel(), loader, n_boot=0)
+    assert streamed.to_dict() == diagnose(logits, labels, n_boot=0).to_dict()
+    assert streamed.n_valid == int((labels != -100).sum())
+
+
 def test_loader_soft_targets_match_the_tensor_path():
     logits, _ = synthetic_logits((5, 3, 8, 8), seed=13)
     soft = to_probs(logits)
@@ -526,6 +609,8 @@ def test_loader_errors():
     model = IdentityModel()
     with pytest.raises(ValueError, match="at least one image"):
         diagnose(model, [])
+    with pytest.raises(ValueError, match="at least one image"):
+        diagnose(model, [(logits[:0], labels[:0])])
     with pytest.raises(ValueError, match="labels must be a DataLoader"):
         diagnose(model, None)
     with pytest.raises(ValueError, match="labels must be a DataLoader"):
@@ -540,6 +625,20 @@ def test_loader_errors():
         diagnose(model, [(logits[:1], labels[:1])], image_ids=["a", "b"])
     with pytest.raises(ValueError, match="class_names"):
         diagnose(model, [(logits[:1], labels[:1])], class_names=5)
+
+
+def test_empty_batches_do_not_decide_the_target_kind():
+    logits, labels = noisy_logits(n_images=4, scale=2.0)
+    soft = to_probs(logits)
+    model = IdentityModel()
+    # An empty hard batch must not make the following soft batches look mixed.
+    streamed = diagnose(model, [(logits[:0], labels[:0]), (logits, soft)], n_boot=0)
+    assert streamed.soft_targets is True
+    assert streamed.to_dict() == diagnose(logits, soft, n_boot=0).to_dict()
+    # And the reverse: an empty soft batch before hard batches.
+    streamed = diagnose(model, [(logits[:0], soft[:0]), (logits, labels)], n_boot=0)
+    assert streamed.soft_targets is False
+    assert streamed.to_dict() == diagnose(logits, labels, n_boot=0).to_dict()
 
 
 def test_loader_rejects_bad_model_output_and_mixed_batches():
@@ -647,3 +746,36 @@ def test_class_present_in_one_image_has_no_dice_interval():
     c = diagnose(logits, labels, n_boot=20).classes[2]
     assert c.n_present == 1
     assert math.isnan(c.dice_ci[0])
+
+
+def test_routed_interval_needs_two_images_not_two_bins():
+    # One image routes class 2 in two confidence bins; the interval must stay NaN.
+    probs = torch.zeros(6, 3, 6, 6)
+    probs[:, 0] = 1.0
+    labels = torch.zeros(6, 6, 6, dtype=torch.long)
+    probs[0, 0, 0, 0], probs[0, 1, 0, 0], probs[0, 2, 0, 0] = 0.05, 0.02, 0.93
+    probs[0, 0, 0, 1], probs[0, 1, 0, 1], probs[0, 2, 0, 1] = 0.30, 0.30, 0.40
+    labels[0, 0, 0] = labels[0, 0, 1] = 2
+    report = diagnose(probs, labels, input_type="probs", n_boot=50, seed=1)
+    assert report.classes[2].pred_voxels == 2
+    assert math.isnan(report.classes[2].routed_ece_ci[0])
+    # A second routed image gives an interval.
+    probs[1, 0, 0, 0], probs[1, 1, 0, 0], probs[1, 2, 0, 0] = 0.1, 0.1, 0.8
+    labels[1, 0, 0] = 2
+    lo, hi = diagnose(probs, labels, input_type="probs", n_boot=50, seed=1).classes[2].routed_ece_ci
+    assert math.isfinite(lo) and lo <= hi
+
+
+@pytest.mark.parametrize("n_bins", [0, -1, 1.5, 15.0, True, "15", None])
+def test_n_bins_must_be_a_positive_integer(n_bins):
+    logits, labels = noisy_logits(n_images=4, scale=1.0)
+    with pytest.raises(ValueError, match="n_bins"):
+        diagnose(logits, labels, n_bins=n_bins, n_boot=0)
+
+
+def test_numpy_integer_n_bins_is_accepted():
+    import numpy as np
+
+    logits, labels = noisy_logits(n_images=4, scale=1.0)
+    report = diagnose(logits, labels, n_bins=np.int64(7), n_boot=0)
+    assert report.n_bins == 7 and report.curve.bin_counts.numel() == 7

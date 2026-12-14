@@ -1,6 +1,19 @@
 # Releasing Fiducio
 
-Releases are manual and gated. No workflow uploads to PyPI on its own.
+Releases are manual and gated.
+
+## Pre-release checklist (run in order)
+- [ ] Green CI (`Tests / validation / Release checks`)
+- [ ] Development environment synced: `uv sync --locked --extra docs --group build`
+- [ ] Wheel and sdist build cleanly into an empty `dist/`: `rm -rf dist && uv build --no-build-isolation`
+- [ ] Distribution checks pass: `uv run --no-sync twine check dist/*` and
+      `uv run --no-sync python scripts/check_distribution.py`
+- [ ] Docs build strictly: `uv run --no-sync mkdocs build --strict` and
+      `uv run --no-sync python scripts/check_site.py`
+- [ ] Changelog updated with dated `## [X.Y.Z] - YYYY-MM-DD` section
+- [ ] Version bumped in `pyproject.toml`, `CITATION.cff`, and `CHANGELOG.md`
+- [ ] Lockfile updated: `uv lock`
+- [ ] Version consistency verified: `pytest tests/test_release_metadata.py -q`
 
 ## What the workflows enforce
 
@@ -54,7 +67,7 @@ Releases are manual and gated. No workflow uploads to PyPI on its own.
 
 ## Repository settings (not encoded in the repository)
 
-These settings are applied by a maintainer in the GitHub UI.
+These settings are now enforced in the GitHub UI.
 
 | Setting | Before (2026-09-21) | After |
 |---|---|---|

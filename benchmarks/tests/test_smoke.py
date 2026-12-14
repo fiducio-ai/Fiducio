@@ -47,6 +47,48 @@ def test_child_records_device(capsys):
     assert "peak_vram_mb" not in row  # VRAM is only meaningful on a CUDA run
 
 
+def test_child_measures_the_requested_voxel_count(capsys):
+    """``--sizes`` may not be a multiple of the 5000-voxel case size."""
+    run.child(argparse.Namespace(method="identity", n=2500, reps=1, threads=1, device="cpu"))
+    row = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert row["n"] == 2500
+
+
+def test_figure_titles_report_the_run_parameters(monkeypatch, tmp_path):
+    pytest.importorskip("pandas")
+    import pandas as pd
+    import plots
+
+    titles = []
+    monkeypatch.setattr(plots.plt.Figure, "suptitle", lambda self, text, **_: titles.append(text))
+    calibration = pd.DataFrame(
+        [
+            dict(scenario=scenario, C=4, seed=seed, method=method, lib=lib, nll=1.0, ece=0.1)
+            for scenario in data.SCENARIOS
+            for seed in (0, 1)
+            for method, lib in (("oracle", "none"), ("fiducio TS", "fiducio"))
+        ]
+    )
+    plots.calibration(calibration, "light", tmp_path / "calibration.png")
+    scaling = pd.DataFrame(
+        [
+            dict(
+                method="fiducio TS",
+                lib="fiducio",
+                n=n,
+                threads=2,
+                status="ok",
+                fit_s=1.0,
+                peak_rss_mb=400.0,
+            )
+            for n in (100_000, 1_000_000)
+        ]
+    )
+    plots.scaling(scaling, "light", tmp_path / "scaling.png")
+    assert "over 2 seeds" in titles[0]
+    assert "2 threads" in titles[1]
+
+
 def test_sync_only_waits_for_cuda_work(monkeypatch):
     calls = []
     monkeypatch.setattr(run.torch.cuda, "is_available", lambda: True)

@@ -67,6 +67,7 @@ def resolve_optimizer(
     return name, resolved_lr, resolved_iter
 
 
+@torch.enable_grad()
 def minimize(
     optimizer: str,
     params: list[torch.Tensor],
@@ -90,8 +91,12 @@ def minimize(
     parameters and is evaluated without gradients after every step. Optimization
     ends once it has not improved by more than ``stopping.min_delta`` for
     ``stopping.patience`` consecutive iterations, and the learning rate is
-    decayed on plateaus when ``stopping.lr_patience`` is set.
+    decayed on plateaus when ``stopping.lr_patience`` is set. Gradients are
+    enabled inside this helper, so it also works under an outer
+    ``torch.no_grad()``.
     """
+
+    optimizer = str(optimizer).lower()
 
     def check_params(*, gradients: bool = False) -> None:
         for p in params:

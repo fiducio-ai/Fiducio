@@ -16,6 +16,8 @@ is read with ``weights_only=True`` and onto CPU.
 
 from __future__ import annotations
 
+import math
+import numbers
 import os
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -85,6 +87,8 @@ def _validate_state(
         if not torch.is_tensor(value):
             # Plain Python values are part of the format; only the built-in
             # layouts (and tensor-valued subclass defaults) must stay tensors.
+            if isinstance(value, numbers.Real) and not math.isfinite(value):
+                raise ValueError(f"saved parameter {name} must be finite")
             if name in expected or torch.is_tensor(template.get(name)):
                 raise ValueError(f"saved parameter {name} must be a finite floating tensor")
             continue

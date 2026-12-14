@@ -183,8 +183,9 @@ Fitting holds predictions and **all valid voxels** in memory; there is no
 streaming or batched optimizer. Isotonic fitting additionally sorts the valid
 scores. For large 3D data, use a representative subset or a region-of-interest
 mask, and record the sampling policy. A foreground-balanced sample changes the
-target voxel population and may not calibrate complete volumes. Apply
-`transform` one case at a time when inference memory is limited.
+target voxel population and may not calibrate complete volumes. `transform` maps
+large inputs in chunks; `BinaryIsotonicCalibration` still maps the whole input,
+so apply it one case at a time when inference memory is limited.
 
 ## Behaviour before `fit`
 

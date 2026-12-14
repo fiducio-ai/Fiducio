@@ -96,6 +96,8 @@ def minimize(
     ``torch.no_grad()``.
     """
 
+    optimizer = str(optimizer).lower()
+
     def check_params(*, gradients: bool = False) -> None:
         for p in params:
             value = p.grad if gradients else p

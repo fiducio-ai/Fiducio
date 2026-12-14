@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `save_calibrator`/`load_calibrator` report empty or directory paths clearly; trailing separators are normalized.
 - NumPy arrays with negative strides (`np.flip`, reversed slices) are accepted by `fit`, `transform` and the metrics.
 - `validate_predictions` no longer warns on tensors that require grad; a non-tensor `mask` raises a clear `TypeError`.
-- Post-construction `optimizer="Adam"` honours `patience`/`lr_patience` like the constructor, and boolean `min_delta` values are rejected.
+- Post-construction `optimizer="Adam"` honours `patience`/`lr_patience` like the constructor, and boolean `min_delta` values are rejected. Optimizer names are case-insensitive for both Adam and L-BFGS.
 - `diagnose` rejects a non-integer or < 1 `n_bins` with a clear error.
 - Routed per-class ECE intervals are NaN until at least two images carry the class; one image routed across several confidence bins used to produce a zero-width "95% CI".
 - Empty `DataLoader` batches no longer decide whether targets are hard or soft.

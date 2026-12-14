@@ -149,6 +149,17 @@ def test_plain_state_values_do_not_disable_tensor_checks(tmp_path, registry_copy
         load_calibrator(path)
 
 
+def test_plain_state_non_finite_values_are_rejected(tmp_path, registry_copy):
+    register_calibrator("v06_plain_state")(PlainStateCalibrator)
+    path = tmp_path / "plain_nan.pt"
+    PlainStateCalibrator(device="cpu", gain=2.0).save(path)
+    payload = torch.load(path, weights_only=True)
+    payload["state"]["gain"] = float("nan")
+    torch.save(payload, path)
+    with pytest.raises(ValueError, match="must be finite"):
+        load_calibrator(path)
+
+
 def test_unregistered_subclass_is_not_saved_under_the_parent_id(tmp_path):
     class CustomTemperature(TemperatureScaling):
         def _map_logits(self, canonical):
@@ -316,6 +327,17 @@ def test_assigned_optimizer_spelling_matches_the_constructor():
     cal.patience = 2
     cal.fit(z, y, val_predictions=z, val_targets=y)
     assert cal._stopping is not None and cal._stopping.patience == 2
+
+
+def test_assigned_lbfgs_spelling_selects_lbfgs():
+    g = torch.Generator().manual_seed(5)
+    z = torch.randn(2, 3, 4, 4, generator=g)
+    y = z.argmax(1)
+    reference = TemperatureScaling(device="cpu", optimizer="lbfgs", max_iter=10).fit(z, y)
+    cal = TemperatureScaling(device="cpu", optimizer="adam", lr=1.0, max_iter=10)
+    cal.optimizer = "LBFGS"
+    cal.fit(z, y)
+    assert cal.temperature == reference.temperature
 
 
 def test_bool_min_delta_is_rejected():

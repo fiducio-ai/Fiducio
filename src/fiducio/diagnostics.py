@@ -930,12 +930,12 @@ def _warnings(
         else:
             if c.label_fraction < min_class_fraction:
                 out.append(
-                    f"class '{c.name}' is rare ({c.label_voxels} voxels, "
+                    f"class '{c.name}' is rare ({c.label_voxels:g} voxels, "
                     f"{100 * c.label_fraction:.2f}% of labels): its estimates are noisy"
                 )
             elif c.label_voxels < min_class_voxels:
                 out.append(
-                    f"class '{c.name}' has only {c.label_voxels} voxels in the labels "
+                    f"class '{c.name}' has only {c.label_voxels:g} voxels in the labels "
                     f"({100 * c.label_fraction:.2f}%): its estimates are noisy"
                 )
             if c.pred_voxels < min_class_voxels:

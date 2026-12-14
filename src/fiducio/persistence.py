@@ -68,28 +68,39 @@ def _validate_state(
         }:
             k = classes if cid == "class_conditional_matrix_scaling" else classes - 1
             expected.update(raw_b=(classes, k, k), raw_mu=(classes, k))
-    template = calibrator._get_state()
-    if set(state) - set(template):
-        raise ValueError("unexpected saved state fields")
-    for key in template:
-        # row_sum was absent in pre-release MSc checkpoints.
-        if key not in state and not (
-            key == "row_sum" and cid == "translation_invariant_matrix_scaling"
-        ):
-            raise ValueError(f"missing saved parameter {key}")
+    builtin = type(calibrator).__module__.startswith("fiducio.")
+    try:
+        template: dict[str, Any] | None = calibrator._get_state()
+    except Exception:  # third-party state may only exist after fit
+        template = None
+    if template is not None:
+        if set(state) - set(template):
+            raise ValueError("unexpected saved state fields")
+        for key in template:
+            # row_sum was absent in pre-release MSc checkpoints.
+            if key not in state and not (
+                key == "row_sum" and cid == "translation_invariant_matrix_scaling"
+            ):
+                raise ValueError(f"missing saved parameter {key}")
     for name, value in state.items():
         if value is None:
-            if name in expected or (fitted and name != "row_sum"):
+            if name in expected or (fitted and builtin and name != "row_sum"):
                 raise ValueError(f"missing saved parameter {name}")
             continue
-        if name not in expected and not fitted and template.get(name) is None:
+        if (
+            name not in expected
+            and not fitted
+            and builtin
+            and template is not None
+            and template.get(name) is None
+        ):
             raise ValueError(f"unexpected parameter {name} on an unfitted calibrator")
         if not torch.is_tensor(value):
             # Plain Python values are part of the format; only the built-in
             # layouts (and tensor-valued subclass defaults) must stay tensors.
             if isinstance(value, numbers.Real) and not math.isfinite(value):
                 raise ValueError(f"saved parameter {name} must be finite")
-            if name in expected or torch.is_tensor(template.get(name)):
+            if name in expected or (template is not None and torch.is_tensor(template.get(name))):
                 raise ValueError(f"saved parameter {name} must be a finite floating tensor")
             continue
         if (

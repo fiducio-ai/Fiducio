@@ -72,7 +72,8 @@ class BoundaryStats:
 
     ``low_bin_mass``/``high_bin_mass`` are the shares of valid voxels whose
     top-1 confidence falls in ``[0, 1/n_bins]`` and in
-    ``[(n_bins-1)/n_bins, 1]`` (the first bin includes 0, the last includes 1).
+    ``((n_bins-1)/n_bins, 1]`` (the first bin includes its upper edge, the last
+    excludes its lower edge).
     ``*_bin_gap`` is their mean confidence minus mean accuracy, so a positive
     value is over-confidence. ``ece_contribution`` is exactly the part of the
     report's ``ece`` that these two bins contribute, in ``[0, 1]``; it is

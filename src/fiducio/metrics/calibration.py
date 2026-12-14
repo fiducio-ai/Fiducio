@@ -196,7 +196,7 @@ def _binned_curve(
     compute many curves without re-checking them.
     """
     # Construct the same float32 boundaries as before, then accumulate in double.
-    edges = torch.linspace(0.0, 1.0, n_bins + 1, device=p.device).double()
+    edges = torch.linspace(0.0, 1.0, n_bins + 1, dtype=torch.float32, device=p.device).double()
     if class_index is None:
         confidence, prediction = p.max(dim=1)
         observed = _true_class_probs(y, prediction) if y.shape == p.shape else prediction == y

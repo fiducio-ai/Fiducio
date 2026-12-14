@@ -100,11 +100,12 @@ def test_missing_parent_directories_are_created(tmp_path):
 
 
 class PlainStateCalibrator(Calibrator):
-    """Registered calibrator whose state is a plain Python float."""
+    """Registered calibrator whose state is plain Python values."""
 
     def __init__(self, *, gain: float = 1.0, **kwargs) -> None:
         super().__init__(**kwargs)
         self.gain = gain
+        self.note: str | None = None
 
     def _fit_core(self, z_flat, y_flat, num_classes):
         self.gain = 2.0
@@ -116,17 +117,37 @@ class PlainStateCalibrator(Calibrator):
         return {"gain": self.gain}
 
     def _get_state(self):
-        return {"gain": self.gain}
+        return {"gain": self.gain, "note": self.note}
 
     def _set_state(self, state):
         self.gain = state["gain"]
+        self.note = state["note"]
+
+
+class LazyStateCalibrator(Calibrator):
+    """Registered calibrator whose tensor parameter is created only in fit()."""
+
+    def _fit_core(self, z_flat, y_flat, num_classes):
+        self.coef = torch.ones(num_classes, device=z_flat.device)
+
+    def _map_logits(self, canonical):
+        return canonical * self.coef.view(1, -1, *([1] * (canonical.ndim - 2)))
+
+    def _get_state(self):
+        return {"coef": self.coef}
+
+    def _set_state(self, state):
+        self.coef = state["coef"]
 
 
 def test_plain_python_state_roundtrips(tmp_path, registry_copy):
     register_calibrator("v06_plain_state")(PlainStateCalibrator)
     path = tmp_path / "plain.pt"
-    PlainStateCalibrator(device="cpu", gain=2.5).save(path)
-    assert load_calibrator(path).gain == 2.5
+    cal = PlainStateCalibrator(device="cpu", gain=2.5)
+    cal.note = "step"
+    cal.save(path)
+    loaded = load_calibrator(path)
+    assert (loaded.gain, loaded.note) == (2.5, "step")
 
     g = torch.Generator().manual_seed(1)
     z = torch.randn(2, 2, 3, 3, generator=g)
@@ -140,13 +161,23 @@ def test_plain_state_values_do_not_disable_tensor_checks(tmp_path, registry_copy
     register_calibrator("v06_tensor_state")(PlainStateCalibrator)
     path = tmp_path / "tensor.pt"
     cal = PlainStateCalibrator(device="cpu", gain=2.0)
-    cal._get_state = lambda: {"gain": torch.tensor(2.0)}  # noqa: SLF001
+    cal._get_state = lambda: {"gain": torch.tensor(2.0), "note": None}  # noqa: SLF001
     cal.save(path)
     payload = torch.load(path, weights_only=True)
     payload["state"]["gain"] = torch.tensor(float("nan"))
     torch.save(payload, path)
     with pytest.raises(ValueError, match="finite floating tensor"):
         load_calibrator(path)
+
+
+def test_lazily_created_third_party_state_roundtrips(tmp_path, registry_copy):
+    register_calibrator("v06_lazy_state")(LazyStateCalibrator)
+    g = torch.Generator().manual_seed(11)
+    z = torch.randn(2, 3, 4, 4, generator=g)
+    cal = LazyStateCalibrator(device="cpu").fit(z, z.argmax(1))
+    path = tmp_path / "lazy.pt"
+    cal.save(path)
+    torch.testing.assert_close(load_calibrator(path).transform(z), cal.transform(z))
 
 
 def test_plain_state_non_finite_values_are_rejected(tmp_path, registry_copy):

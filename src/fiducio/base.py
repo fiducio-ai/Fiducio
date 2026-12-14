@@ -107,6 +107,7 @@ class Calibrator(ABC):
     lr_factor: float = 0.1
     _stopping: StoppingRule | None = None
     #: set by gradient-fitted subclasses; read by :meth:`_refresh_stopping`.
+    #: Assigning it after construction keeps the current ``lr``/``max_iter``.
     optimizer: str = "adam"
     lr: float
     max_iter: int

@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saving an unregistered `Calibrator` subclass now raises a clear error instead of writing the parent's registry id and reloading silently as the parent class.
 - Registering a class under a second calibrator id adds an alias; the first id remains canonical and is the one written to files.
 - Inference (`transform`, `predict_proba`, `decision_function`) processes large inputs in chunks. Results agree to floating-point rounding rather than bit-for-bit; a single very large image is still mapped whole, and `BinaryIsotonicCalibration` always maps its input whole.
+- `ReliabilityReport` gains a required `boundary` field after `saturated_fraction`; callers that build reports positionally must pass it.
 
 ### Fixed
 
@@ -51,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Routed per-class ECE intervals are NaN until at least two images carry the class; one image routed across several confidence bins used to produce a zero-width "95% CI".
 - Empty `DataLoader` batches no longer decide whether targets are hard or soft.
 - `ReliabilityReport` instances compare by value with `==`/`!=` instead of raising on their tensors.
+- Reliability bin edges use a fixed float32 grid, so ECE/ACE and `diagnose` no longer change with `torch.set_default_dtype`.
+- Third-party calibrators whose saved state is created during `fit` now reload, and plain `None` state values round-trip.
 - Benchmark: `--sizes` values that are not multiples of 5,000 measure exactly that many voxels, and results record the measured count; figure titles use the actual seed/thread counts; macOS peak memory is converted correctly.
 - Benchmark page: the vector-scaling bias is unregularised by default; rare-class volume-bias/Dice wording and robustness failure notes match the committed results.
 

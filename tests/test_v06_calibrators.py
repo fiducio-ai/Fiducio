@@ -11,6 +11,7 @@ from fiducio import (
     OrderPreservingMatrixScaling,
     TemperatureScaling,
     TranslationInvariantMatrixScaling,
+    reliability_curve,
 )
 
 TEMPERATURE = 1e-6
@@ -83,3 +84,18 @@ def test_cmsop_order_guarantee_does_not_survive_the_probability_floor():
     assert probs.flatten()[2] > probs.flatten()[1]  # raw order: class 2 > class 1
     out = cal.transform(probs)
     assert out.flatten()[1] >= out.flatten()[2]  # floored tie keeps class 1 first
+
+
+def test_reliability_bin_edges_ignore_the_default_dtype():
+    g = torch.Generator().manual_seed(7)
+    probs = torch.softmax(torch.randn(2, 3, 4, 4, generator=g).double(), dim=1)
+    labels = probs.argmax(1)
+    try:
+        torch.set_default_dtype(torch.float32)
+        reference = reliability_curve(probs, labels, n_bins=6)
+        torch.set_default_dtype(torch.float64)
+        current = reliability_curve(probs, labels, n_bins=6)
+    finally:
+        torch.set_default_dtype(torch.float32)
+    assert torch.equal(reference.bin_edges, current.bin_edges)
+    assert reference.ece == current.ece

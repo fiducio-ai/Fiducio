@@ -4,9 +4,12 @@ Releases are manual and gated.
 
 ## Pre-release checklist (run in order)
 - [ ] Green CI (`Tests / validation / Release checks`)
-- [ ] Wheel and sdist build cleanly: `uv build --no-build-isolation`
-- [ ] Distribution checks pass: `uv run --no-sync twine check dist/*`
-- [ ] Docs build strictly: `uv run --no-sync mkdocs build --strict`
+- [ ] Development environment synced: `uv sync --locked --extra docs --group build`
+- [ ] Wheel and sdist build cleanly into an empty `dist/`: `rm -rf dist && uv build --no-build-isolation`
+- [ ] Distribution checks pass: `uv run --no-sync twine check dist/*` and
+      `uv run --no-sync python scripts/check_distribution.py`
+- [ ] Docs build strictly: `uv run --no-sync mkdocs build --strict` and
+      `uv run --no-sync python scripts/check_site.py`
 - [ ] Changelog updated with dated `## [X.Y.Z] - YYYY-MM-DD` section
 - [ ] Version bumped in `pyproject.toml`, `CITATION.cff`, and `CHANGELOG.md`
 - [ ] Lockfile updated: `uv lock`

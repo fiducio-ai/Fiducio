@@ -13,12 +13,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `save_calibrator` and `load_calibrator` accept `bytes` paths in addition to `str` and `Path`.
 - Registered third-party calibrators can persist plain Python values (numbers, strings) in their saved state.
+- `diagnose` accepts a model and a `DataLoader` (`diagnose(model, loader, ...)`) and
+  accumulates per-image statistics, so the dataset is streamed instead of
+  materialised. Batches are `(inputs, labels)` or `(inputs, labels, mask)`, run under
+  `no_grad` with `model.training` unchanged and moved to `device`.
+- `diagnose` accepts soft class-distribution targets (MHR). Top-1/routed/class ECE,
+  NLL and Brier follow the existing soft-target metrics; hard-label Dice and failure
+  statistics are reported as undefined (NaN).
+- `ReliabilityReport.boundary` (`BoundaryStats`): mass, confidence-accuracy gap and
+  exact ECE contribution of the first and last uniform confidence bins.
+- Per-class 95% bootstrap intervals over images: `ClassStats.class_ece_ci`,
+  `routed_ece_ci`, `dice_ci`, shown in `summary()` and `to_dict()`.
+- Benchmark axes for downstream segmentation metrics (Fiducio only: per-class ECE,
+  class volume bias, Dice and argmax change) and for robustness (saturated
+  probabilities, tiny N, a class absent from calibration, float32 vs float64).
+  The committed benchmark results are regenerated on Fiducio 0.4.0.
+- `benchmarks/run.py scaling --device cuda` runs the torch adapters on the GPU,
+  synchronises each timed call and records peak VRAM; the committed RTX 3090 run
+  is published as a separate GPU table in `docs/benchmark.md`.
 
 ### Changed
 
 - Saving an unregistered `Calibrator` subclass now raises a clear error instead of writing the parent's registry id and reloading silently as the parent class.
 - Registering a class under a second calibrator id adds an alias; the first id remains canonical and is the one written to files.
-- Inference (`transform`, `predict_proba`, `decision_function`) processes large inputs in chunks. Results agree to floating-point rounding rather than bit-for-bit; a single very large image is still mapped whole.
+- Inference (`transform`, `predict_proba`, `decision_function`) processes large inputs in chunks. Results agree to floating-point rounding rather than bit-for-bit; a single very large image is still mapped whole, and `BinaryIsotonicCalibration` always maps its input whole.
 
 ### Fixed
 
@@ -48,30 +66,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Benchmark page states what is and is not measured, records versions with the results, names where Fiducio loses (slower fits than netcal, weaker temperature scaling under class bias, small rare-class Dice loss), and documents the competitor failure modes.
 - Landing page gains a calibrator comparison table, install/quickstart and the reliability before/after figure.
 - Guides and snippets re-verified against the current API; docstrings now state the 1e-6 temperature floor, the probability-vs-logit meaning of MSc invariance, and the 1e-12 `safe_log` floor.
-
-
-## [0.5.0] - 2026-11-09
-
-### Added
-
-- `diagnose` accepts a model and a `DataLoader` (`diagnose(model, loader, ...)`) and
-  accumulates per-image statistics, so the dataset is streamed instead of
-  materialised. Batches are `(inputs, labels)` or `(inputs, labels, mask)`, run under
-  `no_grad` with `model.training` unchanged and moved to `device`.
-- `diagnose` accepts soft class-distribution targets (MHR). Top-1/routed/class ECE,
-  NLL and Brier follow the existing soft-target metrics; hard-label Dice and failure
-  statistics are reported as undefined (NaN).
-- `ReliabilityReport.boundary` (`BoundaryStats`): mass, confidence-accuracy gap and
-  exact ECE contribution of the first and last uniform confidence bins.
-- Per-class 95% bootstrap intervals over images: `ClassStats.class_ece_ci`,
-  `routed_ece_ci`, `dice_ci`, shown in `summary()` and `to_dict()`.
-- Benchmark axes for downstream segmentation metrics (Fiducio only: per-class ECE,
-  class volume bias, Dice and argmax change) and for robustness (saturated
-  probabilities, tiny N, a class absent from calibration, float32 vs float64).
-  The committed benchmark results are regenerated on Fiducio 0.4.0.
-- `benchmarks/run.py scaling --device cuda` runs the torch adapters on the GPU,
-  synchronises each timed call and records peak VRAM; the committed RTX 3090 run
-  is published as a separate GPU table in `docs/benchmark.md`.
 
 ## [0.4.0] - 2026-11-03
 

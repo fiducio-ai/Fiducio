@@ -110,21 +110,22 @@ def test_float16_stability():
     assert probs.dtype == torch.float32
 
 
-def test_load_on_different_device():
+def test_load_on_different_device(tmp_path):
     """Verify load_calibrator handles map_location."""
     cal = TemperatureScaling().fit(torch.randn(2, 3, 4, 4), torch.randint(0, 3, (2, 4, 4)))
-    save_calibrator(cal, "test_cal.pt")
+    path = tmp_path / "test_cal.pt"
+    save_calibrator(cal, path)
     # Load explicitly to CPU (default)
-    cal_loaded = load_calibrator("test_cal.pt", map_location="cpu")
+    cal_loaded = load_calibrator(path, map_location="cpu")
     assert isinstance(cal_loaded, TemperatureScaling)
 
 
-def test_malformed_checkpoint():
+def test_malformed_checkpoint(tmp_path):
     """Test loading a file that is not a calibrator."""
-    with open("malformed.pt", "w") as f:
-        f.write("not a torch file")
+    path = tmp_path / "malformed.pt"
+    path.write_text("not a torch file")
     with pytest.raises(ValueError):
-        load_calibrator("malformed.pt")
+        load_calibrator(path)
 
 
 def test_negative_n_bins_isotonic():
@@ -167,22 +168,21 @@ def test_saturated_probs_input():
 
 
 def test_refit_preservation():
-    """Verify that a failed refit preserves the previous state."""
+    """Verify that a failed refit preserves the previous fitted state."""
+    torch.manual_seed(0)
     cal = TemperatureScaling()
-    logits1 = torch.randn(2, 3, 4, 4)
-    labels1 = torch.randint(0, 3, (2, 4, 4))
-    cal.fit(logits1, labels1)
-    state_before = cal.get_config()
+    logits = torch.randn(2, 3, 4, 4)
+    labels = torch.randint(0, 3, (2, 4, 4))
+    cal.fit(logits, labels)
+    classes, temperature = cal.num_classes, cal.temperature
 
-    # Try to fit on something that should fail (e.g. wrong C)
-    logits2 = torch.randn(2, 5, 4, 4)
-    labels2 = torch.randint(0, 5, (2, 4, 4))
-    try:
-        cal.fit(logits2, labels2)
-    except ValueError:
-        pass
+    cal.lr = 1e308  # overflow during optimisation, after the state is usable
+    with pytest.raises(ValueError, match="non-finite"):
+        cal.fit(logits, labels)
 
-    assert cal.get_config() == state_before
+    assert cal.num_classes == classes
+    assert cal.is_fitted
+    assert cal.temperature == temperature
 
 
 def test_mismatch_classes_transform():

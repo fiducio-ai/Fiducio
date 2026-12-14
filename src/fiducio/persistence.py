@@ -31,7 +31,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 FORMAT_NAME = "fiducio-calibrator"
 FORMAT_VERSION = 1
 
-PathLike = str | os.PathLike[str]
+PathLike = str | bytes | os.PathLike[str] | os.PathLike[bytes]
 MapLocation = str | torch.device
 
 _logger = get_logger(__name__)

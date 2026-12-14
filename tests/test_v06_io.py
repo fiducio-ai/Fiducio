@@ -9,7 +9,12 @@ import pytest
 import torch
 
 import fiducio.registry as registry
-from fiducio import MatrixScaling, TemperatureScaling, load_calibrator
+from fiducio import (
+    MatrixScaling,
+    TemperatureScaling,
+    expected_calibration_error,
+    load_calibrator,
+)
 from fiducio.base import Calibrator
 from fiducio.registry import get_calibrator_class, register_calibrator, registered_ids
 from fiducio.utils import mean_human_response, to_tensor, validate_predictions
@@ -255,16 +260,28 @@ def test_mean_human_response_matches_the_direct_definition():
 
 def test_negative_stride_numpy_arrays_are_accepted():
     x = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
-    assert to_tensor(x[:, :, ::-1]).shape == (2, 3, 4)
+    flipped = x[:, :, ::-1]
+    assert torch.equal(to_tensor(flipped), torch.from_numpy(flipped.copy()))
 
 
 def test_fit_and_transform_accept_flipped_numpy_inputs():
     g = torch.Generator().manual_seed(2)
     logits = torch.randn(2, 3, 4, 4, generator=g).numpy()
     labels = logits.argmax(1)
+    flipped, flipped_labels = logits[:, :, ::-1], labels[:, ::-1]
     cal = TemperatureScaling(max_iter=2, device="cpu")
-    out = cal.fit_transform(logits[:, :, ::-1], labels[:, ::-1])
-    assert out.shape == logits.shape and torch.isfinite(out).all()
+    out = cal.fit_transform(flipped, flipped_labels)
+    torch.testing.assert_close(out, cal.transform(np.ascontiguousarray(flipped)))
+
+
+def test_metrics_accept_flipped_numpy_inputs():
+    g = torch.Generator().manual_seed(4)
+    probs = torch.softmax(torch.randn(2, 3, 4, 4, generator=g), dim=1).numpy()
+    labels = probs.argmax(1)
+    flipped, flipped_labels = probs[:, :, ::-1], labels[:, ::-1]
+    assert expected_calibration_error(flipped, flipped_labels) == expected_calibration_error(
+        np.ascontiguousarray(flipped), np.ascontiguousarray(flipped_labels)
+    )
 
 
 @pytest.mark.parametrize("mask", [np.ones((2, 4, 4), bool), [True]])

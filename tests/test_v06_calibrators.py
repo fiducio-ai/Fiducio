@@ -75,7 +75,7 @@ def test_msc_probabilities_are_invariant_to_a_common_logit_shift():
 def test_cmsop_order_guarantee_does_not_survive_the_probability_floor():
     # With input_type='probs', scores below 1e-12 are floored before mapping,
     # so their relative order is lost (documented in the class docstring).
-    cal = OrderPreservingMatrixScaling(device="cpu")
+    cal = OrderPreservingMatrixScaling(device="cpu", input_type="probs")
     cal._num_classes = 3
     cal._init_params(3)
     cal._fitted = True

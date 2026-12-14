@@ -106,6 +106,7 @@ def _tamper(tmp_path, kind) -> str:
         "non_string_id",
         "config_not_dict",
         "unfitted_with_classes",
+        "plain_tensor_param",
     }:
         cal = make_calibrator("temperature_scaling", max_iter=20).fit(z, y)
     elif kind == "bad_mixture_weights":
@@ -118,6 +119,8 @@ def _tamper(tmp_path, kind) -> str:
         payload["state"]["extra"] = torch.tensor(1.0)
     elif kind == "zero_temperature":
         payload["state"]["temperature"] = torch.tensor(0.0)
+    elif kind == "plain_tensor_param":
+        payload["state"]["temperature"] = 1.0
     elif kind == "bad_mixture_weights":
         payload["state"]["weights"] = torch.tensor([2.0, 0.0, 0.0])
     elif kind == "missing_required_field":
@@ -142,6 +145,7 @@ def _tamper(tmp_path, kind) -> str:
     [
         ("extra_state", "unexpected saved state fields"),
         ("zero_temperature", "saved temperature must be positive"),
+        ("plain_tensor_param", "finite floating tensor"),
         ("bad_mixture_weights", "probability distribution"),
         ("missing_required_field", "missing required Fiducio payload fields"),
         ("non_string_id", "invalid calibrator id or package version"),

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-15
+
+### Fixed
+
+- Corrupt or hand-edited calibrator checkpoints are rejected with clear errors: tampered affine `row_sum` values, missing state fields, nested non-finite plain values (including sets, complex values, mapping keys and nested tensors), and huge integers no longer crash or load silently.
+- Invalid optimizer names assigned after construction are rejected before `fit()`/`save()`, and `minimize()` no longer silently falls back to Adam.
+- `diagnose` reliability report bin edges use the fixed float32 grid under any global default dtype; boundary-bin documentation matches the actual bins.
+- Numeric hyperparameter validation covers `lr`, `min_delta` and `lr_factor`, and temperatures reloaded from checkpoints respect the documented `1e-6` floor.
+- `validate_predictions` rejects unhashable or unknown `input_type` values with `ValueError`.
+- Benchmark report handles all-failed or empty scaling results without crashing or printing stale performance claims.
+- Release scripts reject RECORD omissions, non-portable root-relative paper links, stale built assets, and non-string refs.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added
@@ -333,7 +345,8 @@ Calibration in Semantic Segmentation* (Transactions on Machine Learning Research
   reliability figure (`examples/readme_figure.py`), locked uv development
   environments and a CI matrix for Python 3.10, 3.11 and 3.12.
 
-[Unreleased]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.4.0...v0.6.0
 [0.4.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/fiducio-ai/Fiducio/compare/v0.3.0...v0.3.1

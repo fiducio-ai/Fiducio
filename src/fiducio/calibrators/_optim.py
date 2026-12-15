@@ -15,10 +15,8 @@ from collections.abc import Callable
 import torch
 import torch.nn.functional as F
 
-from ..utils.stopping import StoppingRule
+from ..utils.stopping import StoppingRule, normalize_optimizer
 from ..utils.tensors import inverse_softplus, positive_finite
-
-VALID_OPTIMIZERS = ("adam", "lbfgs")
 
 #: Floor applied to every fitted temperature (and the initial value).
 _T_EPS = 1e-6
@@ -45,9 +43,7 @@ def resolve_optimizer(
         If ``optimizer`` is unknown, ``max_iter`` is not an integer, or the
         resolved ``max_iter`` is not strictly positive.
     """
-    name = str(optimizer).lower()
-    if name not in VALID_OPTIMIZERS:
-        raise ValueError(f"optimizer must be one of {VALID_OPTIMIZERS}, got {optimizer!r}")
+    name = normalize_optimizer(optimizer)
     if max_iter is not None:
         try:  # operator.index accepts numpy integers
             if isinstance(max_iter, bool):
@@ -55,9 +51,10 @@ def resolve_optimizer(
             max_iter = operator.index(max_iter)
         except TypeError:
             raise ValueError("max_iter must be an integer") from None
-    if isinstance(lr, bool):
-        raise ValueError("lr must be a number, not a bool")
-    resolved_lr = (adam_lr if name == "adam" else lbfgs_lr) if lr is None else float(lr)
+    if lr is None:
+        resolved_lr = adam_lr if name == "adam" else lbfgs_lr
+    else:
+        resolved_lr = positive_finite(lr, "lr")
     resolved_iter = (
         (adam_max_iter if name == "adam" else lbfgs_max_iter) if max_iter is None else int(max_iter)
     )
@@ -96,7 +93,7 @@ def minimize(
     ``torch.no_grad()``.
     """
 
-    optimizer = str(optimizer).lower()
+    optimizer = normalize_optimizer(optimizer)
 
     def check_params(*, gradients: bool = False) -> None:
         for p in params:

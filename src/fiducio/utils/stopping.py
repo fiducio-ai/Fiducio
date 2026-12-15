@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 import math
+import numbers
 import operator
 from dataclasses import dataclass
+
+VALID_OPTIMIZERS = ("adam", "lbfgs")
+
+
+def normalize_optimizer(optimizer: str) -> str:
+    """Return the lowercased optimizer name, rejecting unknown ones."""
+    name = str(optimizer).lower()
+    if name not in VALID_OPTIMIZERS:
+        raise ValueError(f"optimizer must be one of {VALID_OPTIMIZERS}, got {optimizer!r}")
+    return name
 
 
 @dataclass(frozen=True)
@@ -48,9 +59,22 @@ def resolve_stopping(
         optimizer other than ``"adam"`` (L-BFGS runs as a single optimizer call
         and cannot be interrupted between iterations).
     """
-    if isinstance(min_delta, bool) or not math.isfinite(float(min_delta)) or float(min_delta) < 0:
+    optimizer_name = normalize_optimizer(optimizer)
+    if isinstance(min_delta, bool) or not isinstance(min_delta, numbers.Real):
         raise ValueError("min_delta must be >= 0 and finite")
-    if not 0.0 < float(lr_factor) < 1.0:
+    try:
+        min_delta_value = float(min_delta)
+    except OverflowError:
+        raise ValueError("min_delta must be >= 0 and finite") from None
+    if not math.isfinite(min_delta_value) or min_delta_value < 0:
+        raise ValueError("min_delta must be >= 0 and finite")
+    if isinstance(lr_factor, bool) or not isinstance(lr_factor, numbers.Real):
+        raise ValueError("lr_factor must be in (0, 1)")
+    try:
+        lr_factor_value = float(lr_factor)
+    except OverflowError:
+        raise ValueError("lr_factor must be in (0, 1)") from None
+    if not 0.0 < lr_factor_value < 1.0:
         raise ValueError("lr_factor must be in (0, 1)")
     for name, value in (("patience", patience), ("lr_patience", lr_patience)):
         if value is None:
@@ -65,11 +89,11 @@ def resolve_stopping(
             raise ValueError(f"{name} must be > 0 and an integer")
     if patience is None and lr_patience is None:
         return None
-    if str(optimizer).lower() != "adam":
+    if optimizer_name != "adam":
         raise ValueError("early stopping (patience / lr_patience) requires optimizer='adam'")
     return StoppingRule(
         patience=None if patience is None else int(patience),
-        min_delta=float(min_delta),
+        min_delta=min_delta_value,
         lr_patience=None if lr_patience is None else int(lr_patience),
-        lr_factor=float(lr_factor),
+        lr_factor=lr_factor_value,
     )

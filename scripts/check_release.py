@@ -17,9 +17,11 @@ except ModuleNotFoundError:  # Python 3.10
 
 
 def check(ref: str) -> None:
+    if not isinstance(ref, str) or not re.fullmatch(r"refs/tags/v\d+\.\d+\.\d+", ref):
+        raise ValueError("publishing requires a vX.Y.Z tag matching pyproject.toml")
     with Path("pyproject.toml").open("rb") as handle:
         version = tomllib.load(handle)["project"]["version"]
-    if not re.fullmatch(r"refs/tags/v\d+\.\d+\.\d+", ref) or ref != f"refs/tags/v{version}":
+    if ref != f"refs/tags/v{version}":
         raise ValueError("publishing requires a vX.Y.Z tag matching pyproject.toml")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     tag = subprocess.check_output(["git", "rev-parse", f"{ref}^{{commit}}"], text=True).strip()

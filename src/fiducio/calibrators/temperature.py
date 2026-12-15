@@ -70,7 +70,7 @@ class TemperatureScaling(Calibrator):
         self.init_temperature = positive_finite(init_temperature, "init_temperature")
         self.optimizer, self.lr, self.max_iter = resolve_optimizer(optimizer, lr, max_iter)
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
-        self.temperature: float = float(init_temperature)
+        self.temperature: float = max(float(init_temperature), _T_EPS)
 
     def _fit_core(self, z_flat: torch.Tensor, y_flat: torch.Tensor, num_classes: int) -> None:
         self.temperature = fit_temperature(
@@ -97,4 +97,4 @@ class TemperatureScaling(Calibrator):
     def _set_state(self, state: dict[str, Any]) -> None:
         value = state.get("temperature")
         if value is not None:
-            self.temperature = float(torch.as_tensor(value).item())
+            self.temperature = max(float(torch.as_tensor(value).item()), _T_EPS)

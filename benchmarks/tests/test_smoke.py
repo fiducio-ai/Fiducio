@@ -118,6 +118,81 @@ def test_gpu_scaling_plot_removes_stale_image_when_all_rows_fail(tmp_path):
     assert not path.exists()
 
 
+def test_scaling_plots_remove_stale_images_when_all_rows_fail(tmp_path):
+    pytest.importorskip("pandas")
+    import pandas as pd
+    import plots
+
+    failed = pd.DataFrame(
+        [
+            dict(method="fiducio TS", lib="fiducio", n=100_000, status="timeout"),
+            dict(method="fiducio TS", lib="fiducio", n=1_000_000, status="error"),
+        ]
+    )
+    scaling_path = tmp_path / "scaling-light.png"
+    tradeoff_path = tmp_path / "tradeoff-light.png"
+    scaling_path.write_bytes(b"stale")
+    tradeoff_path.write_bytes(b"stale")
+    plots.scaling(failed, "light", scaling_path)
+    plots.tradeoff(failed, "light", tradeoff_path)
+    assert not scaling_path.exists()
+    assert not tradeoff_path.exists()
+
+
+def test_report_renders_scaling_failures_without_graphs(tmp_path, monkeypatch):
+    import shutil
+
+    pytest.importorskip("pandas")
+    source = Path(__file__).parents[1] / "results"
+    results = tmp_path / "benchmarks" / "results"
+    results.mkdir(parents=True)
+    for name in ("calibration.csv", "downstream.csv", "robustness.csv"):
+        shutil.copyfile(source / name, results / name)
+    with (source / "scaling.csv").open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    fields = ["n", "method", "lib", "reps", "device", "status", "error"]
+    failed_rows = [
+        {
+            "n": row["n"],
+            "method": row["method"],
+            "lib": row["lib"],
+            "reps": row["reps"],
+            "device": row.get("device", "cpu"),
+            "status": "timeout" if i % 2 else "error",
+            "error": "" if i % 2 else "boom",
+        }
+        for i, row in enumerate(rows)
+    ]
+    with (results / "scaling.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(failed_rows)
+
+    monkeypatch.setattr(run, "HERE", tmp_path / "benchmarks")
+
+    def draw_scaling(ok, sc, out_dir):
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        run.plots.scaling(sc, "light", out_dir / "scaling-light.png")
+        run.plots.tradeoff(sc, "light", out_dir / "tradeoff-light.png")
+
+    monkeypatch.setattr(run.plots, "draw_all", draw_scaling)
+    out = tmp_path / "benchmark.md"
+    run.report(argparse.Namespace(out=out))
+    report = out.read_text()
+    assert "No successful scaling rows; graphs omitted." in report
+    assert "tradeoff-light.png" not in report
+    assert "scaling-light.png" not in report
+    assert "Fiducio is therefore not the fastest fitter" not in report
+    assert "timeout" in report and "error" in report
+
+    with (results / "scaling.csv").open("w", newline="") as f:
+        csv.DictWriter(f, fieldnames=fields).writeheader()
+    empty_out = tmp_path / "benchmark-empty.md"
+    run.report(argparse.Namespace(out=empty_out))
+    assert "No successful scaling rows; graphs omitted." in empty_out.read_text()
+
+
 def test_report_omits_gpu_graph_when_cuda_rows_fail(tmp_path, monkeypatch):
     import shutil
 

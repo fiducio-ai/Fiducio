@@ -17,6 +17,7 @@ The class axis is *always* dimension 1. Fiducio never tries to guess it.
 from __future__ import annotations
 
 import math
+import numbers
 import operator
 
 import numpy as np
@@ -84,11 +85,23 @@ def safe_log(probs: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
 
 def positive_finite(value: float, name: str, *, allow_zero: bool = False) -> float:
     """Validate a scalar hyperparameter before constructing tensors."""
-    if isinstance(value, bool):
+    if isinstance(value, (bool, np.bool_)):
         raise ValueError(f"{name} must be a number, not a bool")
-    value = float(value)
+    if not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a number")
+    domain = "non-negative" if allow_zero else "positive"
+    if isinstance(value, numbers.Integral):
+        if value < 0 if allow_zero else value <= 0:
+            raise ValueError(f"{name} must be finite and {domain}")
+        try:
+            return float(value)
+        except OverflowError:
+            raise ValueError(f"{name} must be finite and {domain}") from None
+    try:
+        value = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be finite and {domain}") from None
     if not math.isfinite(value) or (value < 0 if allow_zero else value <= 0):
-        domain = "non-negative" if allow_zero else "positive"
         raise ValueError(f"{name} must be finite and {domain}")
     return value
 
@@ -192,7 +205,7 @@ def validation_positions(
     # validate_targets with their established messages; do not broadcast here.
     if tuple(targets.shape) != expected:
         return mask
-    if mask is not None and tuple(mask.shape) != expected:
+    if mask is not None and (not torch.is_tensor(mask) or tuple(mask.shape) != expected):
         return mask
     return _valid_label_positions(targets, mask, ignore_index)
 
@@ -234,6 +247,8 @@ def validate_predictions(
     """
     if not torch.is_tensor(predictions):
         raise TypeError("predictions must be a torch.Tensor")
+    if not isinstance(input_type, str) or input_type not in {"logits", "probs"}:
+        raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")
     if predictions.ndim < 2:
         raise ValueError(
             "predictions must have shape (B, C, *spatial) with the class axis at "

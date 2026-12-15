@@ -73,6 +73,40 @@ def test_nonfinite_validation_monitor_is_reported():
         )
 
 
+def test_fit_rejects_invalid_assigned_optimizer_before_changing_state(tmp_path):
+    z = torch.tensor([[3.0, 0.5], [0.5, 3.0], [2.5, 1.0], [1.0, 2.5]])
+    y = torch.tensor([0, 1, 0, 1])
+    cal = TemperatureScaling(device="cpu", max_iter=5)
+    cal.optimizer = "bogus"
+    with pytest.raises(ValueError, match="optimizer must be one of"):
+        cal.fit(z, y)
+    assert not cal.is_fitted
+    assert cal.temperature == 1.0
+    with pytest.raises(ValueError, match="optimizer must be one of"):
+        cal.save(tmp_path / "invalid.pt")
+    assert not (tmp_path / "invalid.pt").exists()
+
+
+def test_fit_rejects_invalid_assigned_optimizer_preserving_fitted_state():
+    z = torch.tensor([[3.0, 0.5], [0.5, 3.0], [2.5, 1.0], [1.0, 2.5]])
+    y = torch.tensor([0, 1, 0, 1])
+    cal = TemperatureScaling(device="cpu", max_iter=5).fit(z, y)
+    before = cal.temperature
+    cal.optimizer = "rmsprop"
+    with pytest.raises(ValueError, match="optimizer must be one of"):
+        cal.fit(z, y)
+    assert cal.is_fitted
+    assert cal.temperature == before
+
+
+def test_minimize_rejects_unknown_optimizer():
+    from fiducio.calibrators._optim import minimize
+
+    x = torch.tensor(1.0, requires_grad=True)
+    with pytest.raises(ValueError, match="optimizer must be one of"):
+        minimize("bogus", [x], lambda: x.square(), lr=0.1, max_iter=2)
+
+
 # --------------------------------------------------------------------- persistence
 
 

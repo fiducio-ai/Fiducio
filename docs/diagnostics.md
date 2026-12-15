@@ -124,10 +124,11 @@ be fractional. No soft Dice substitute is invented.
   median, p10 and min are per image, over the images where the class is present.
   **Saturated** voxels have confidence above 0.999. ECE uses `n_bins` (default
   15) equal-width bins on the top-1 confidence.
-- **First/last bin** describes the `[0, 1/n_bins]` and
-  `[(n_bins-1)/n_bins, 1]` confidence bins: the share of voxels in each, their
-  mean confidence minus accuracy (positive means over-confident), and their exact
-  contribution to the reported `ece`. The `ece` definition is unchanged.
+- **First/last bin** describes the first and last uniform confidence bins on the
+  fixed float32 edge grid (first includes its upper edge, last excludes its lower
+  edge): the share of voxels in each, their mean confidence minus accuracy
+  (positive means over-confident), and their exact contribution to the reported
+  `ece`. The `ece` definition is unchanged.
 - **label % / pred %** show class balance. **class ECE** compares the probability
   of the class with its observed frequency. **routed** columns restrict to the
   voxels whose argmax is the class, the split that class-conditional calibrators

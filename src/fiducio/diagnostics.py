@@ -71,13 +71,13 @@ class BoundaryStats:
     """Top-1 calibration in the first and last uniform confidence bins.
 
     ``low_bin_mass``/``high_bin_mass`` are the shares of valid voxels whose
-    top-1 confidence falls in ``[0, 1/n_bins]`` and in
-    ``((n_bins-1)/n_bins, 1]`` (the first bin includes its upper edge, the last
-    excludes its lower edge).
+    top-1 confidence falls in the first and last uniform bins defined by the
+    float32 grid (the first includes its upper edge, the last excludes its
+    lower edge).
     ``*_bin_gap`` is their mean confidence minus mean accuracy, so a positive
     value is over-confidence. ``ece_contribution`` is exactly the part of the
     report's ``ece`` that these two bins contribute, in ``[0, 1]``; it is
-    computed once when ``n_bins == 1``.
+    counted once when ``n_bins == 1``.
     """
 
     low_bin_mass: float
@@ -571,9 +571,9 @@ def diagnose(
     still counts the expected label mass ``sum(q_c)``.
 
     Boundary bins. ``report.boundary`` describes the first ``[0, 1/n_bins]`` and last
-    ``[(n_bins-1)/n_bins, 1]`` top-1 confidence bins: their voxel mass, their mean
-    confidence minus accuracy, and their exact contribution to ``ece``. It is
-    additive reporting only; ``ece`` keeps its definition.
+    ``((n_bins-1)/n_bins, 1]`` top-1 confidence bins (on the fixed float32 edge grid):
+    their voxel mass, their mean confidence minus accuracy, and their exact
+    contribution to ``ece``. It is additive reporting only; ``ece`` keeps its definition.
 
     The ECE interval is a percentile bootstrap. ECE has a finite-sample noise floor that
     resampling raises further, so for a well-calibrated model the interval can sit
@@ -872,7 +872,7 @@ def diagnose(
     bin_conf, bin_acc = pooled[:, 1] / counts.clamp_min(1), pooled[:, 2] / counts.clamp_min(1)
     nonempty = counts > 0
     curve = ReliabilityCurve(
-        torch.linspace(0.0, 1.0, n_bins + 1).double(),
+        torch.linspace(0.0, 1.0, n_bins + 1, dtype=torch.float32).double(),
         bin_conf,
         bin_acc,
         counts.long(),

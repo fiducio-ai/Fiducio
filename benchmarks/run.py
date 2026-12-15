@@ -656,36 +656,48 @@ def report(a):
         tf = lambda x: "" if pd.isna(x) else f"{x:.4f}" if vram else f(x)  # noqa: E731
         for r in frame.itertuples():
             device = "" if not has_dev or pd.isna(r.device) else f" {r.device} |"
+            fit_s = getattr(r, "fit_s", float("nan"))
+            transform_s = getattr(r, "transform_s", float("nan"))
+            peak_rss_mb = getattr(r, "peak_rss_mb", float("nan"))
             row = (
-                f"| {r.n} | {r.method} |{device} {r.status} | {f(r.fit_s)} | "
-                f"{tf(r.transform_s)} | {f(r.peak_rss_mb)} |"
+                f"| {r.n} | {r.method} |{device} {r.status} | {f(fit_s)} | "
+                f"{tf(transform_s)} | {f(peak_rss_mb)} |"
             )
             if vram:
-                row += f" {f(r.peak_vram_mb)} |"
+                row += f" {f(getattr(r, 'peak_vram_mb', float('nan')))} |"
             rows.append(row)
         return rows
 
-    out += [
-        "## Scaling",
-        "",
-        figure("tradeoff", "Fit time against peak memory at one million voxels"),
-        figure("scaling", "Fit time and peak memory from 100 thousand to one million voxels"),
-        "Scenario `over`, 4 classes, one process per row.",
-        "",
-        "Fit times reflect each library's default optimiser budget: Fiducio's temperature scaling "
-        "uses Adam with `max_iter=200`, which dominates its fit time at 1M voxels, while netcal's "
-        "default is much cheaper. Fiducio is therefore not the fastest fitter: at 1M voxels its "
-        "calibrators take tens of seconds against under a second for netcal, though its peak "
-        "memory stays far below dirichletcal's. Torch methods run with the `--threads` count "
-        "(4 by default); the numpy/JAX baselines use their own thread pools, which the harness "
-        "does not restrict. Fit seconds cover `fit` only, after a 2 000-voxel warm-up, with "
-        "imports outside the timer; peak RSS is the whole process high-water mark.",
-        "",
-        f"The table reports medians over {int(sc.reps.iloc[0])} repetitions; the figures show no spread.",
-        "",
-        *scaling_table(sc),
-        "",
-    ]
+    has_scaling_plot = bool(((sc.status == "ok") & (sc.method != "identity")).any())
+    out += ["## Scaling", ""]
+    if has_scaling_plot:
+        out += [
+            figure("tradeoff", "Fit time against peak memory at one million voxels"),
+            figure("scaling", "Fit time and peak memory from 100 thousand to one million voxels"),
+            "Scenario `over`, 4 classes, one process per row.",
+            "",
+            "Fit times reflect each library's default optimiser budget: Fiducio's temperature "
+            "scaling uses Adam with `max_iter=200`, which dominates its fit time at 1M voxels, "
+            "while netcal's default is much cheaper. Fiducio is therefore not the fastest fitter: "
+            "at 1M voxels its calibrators take tens of seconds against under a second for netcal, "
+            "though its peak memory stays far below dirichletcal's. Torch methods run with the "
+            "`--threads` count (4 by default); the numpy/JAX baselines use their own thread pools, "
+            "which the harness does not restrict. Fit seconds cover `fit` only, after a "
+            "2 000-voxel warm-up, with imports outside the timer; peak RSS is the whole process "
+            "high-water mark.",
+            "",
+            f"The table reports medians over {int(sc.reps.iloc[0])} repetitions; the figures show "
+            "no spread.",
+            "",
+        ]
+    else:
+        out += [
+            "No successful scaling rows; graphs omitted.",
+            "",
+            "Scenario `over`, 4 classes, one process per row.",
+            "",
+        ]
+    out += [*scaling_table(sc), ""]
     gpu_path = HERE / "results/scaling-gpu.csv"
     if gpu_path.exists():
         gpu = pd.read_csv(gpu_path)

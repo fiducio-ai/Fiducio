@@ -145,6 +145,9 @@ def scaling(sc, mode, path):
     """Fit time and peak memory from 100k to 1M voxels (log axes): hollow = 100k, filled = 1M."""
     t = _setup(mode)
     sc = sc[(sc.status == "ok") & (sc.method != "identity")]
+    if sc.empty:
+        Path(path).unlink(missing_ok=True)
+        return
     sizes = sorted(sc.n.unique())
     lo, hi = sizes[0], sizes[-1]
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
@@ -213,6 +216,9 @@ def tradeoff(sc, mode, path):
     """Fit time against peak memory at the largest size; lower left is better."""
     t = _setup(mode)
     sc = sc[(sc.status == "ok") & (sc.method != "identity")]
+    if sc.empty:
+        Path(path).unlink(missing_ok=True)
+        return
     sc = sc[sc.n == sc.n.max()]
     fig, ax = plt.subplots(figsize=(8, 5.4))
     _clean(ax, t, grid="both")

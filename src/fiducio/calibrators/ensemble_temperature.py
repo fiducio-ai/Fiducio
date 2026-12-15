@@ -92,7 +92,7 @@ class EnsembleTemperatureScaling(Calibrator):
         self.init_temperature = positive_finite(init_temperature, "init_temperature")
         self.optimizer, self.lr, self.max_iter = resolve_optimizer(optimizer, lr, max_iter)
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
-        self.temperature: float = float(init_temperature)
+        self.temperature: float = max(float(init_temperature), _T_EPS)
         self.weights: torch.Tensor = torch.tensor(
             [1.0, 0.0, 0.0], dtype=torch.float32, device=self.device
         )
@@ -191,7 +191,7 @@ class EnsembleTemperatureScaling(Calibrator):
     def _set_state(self, state: dict[str, Any]) -> None:
         value = state.get("temperature")
         if value is not None:
-            self.temperature = float(torch.as_tensor(value).item())
+            self.temperature = max(float(torch.as_tensor(value).item()), _T_EPS)
         weights = state.get("weights")
         if weights is not None:
             self.weights = torch.as_tensor(weights, device=self.device).float()

@@ -10,8 +10,10 @@ import torch
 
 import fiducio.registry as registry
 from fiducio import (
+    DirichletCalibration,
     MatrixScaling,
     TemperatureScaling,
+    VectorScaling,
     expected_calibration_error,
     load_calibrator,
 )
@@ -188,6 +190,66 @@ def test_plain_state_non_finite_values_are_rejected(tmp_path, registry_copy):
     payload["state"]["gain"] = float("nan")
     torch.save(payload, path)
     with pytest.raises(ValueError, match="must be finite"):
+        load_calibrator(path)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"thresholds": [1.0, float("nan")]},
+        {"settings": {"x": float("inf")}},
+        ({"inner": (float("-inf"),)},),
+        complex(float("nan"), 0.0),
+        {float("nan")},
+        {float("nan"): 1.0},
+        [torch.tensor(float("nan"))],
+    ],
+)
+def test_nested_plain_state_non_finite_values_are_rejected(tmp_path, registry_copy, value):
+    register_calibrator("v06_plain_state")(PlainStateCalibrator)
+    path = tmp_path / "nested_nan.pt"
+    cal = PlainStateCalibrator(device="cpu", gain=2.0)
+    cal.note = value
+    cal.save(path)
+    with pytest.raises(ValueError, match="must be finite"):
+        load_calibrator(path)
+
+
+def test_huge_plain_integer_state_roundtrips(tmp_path, registry_copy):
+    register_calibrator("v06_plain_state")(PlainStateCalibrator)
+    path = tmp_path / "huge_int.pt"
+    cal = PlainStateCalibrator(device="cpu", gain=2.0)
+    cal.note = 10**400
+    cal.save(path)
+    assert load_calibrator(path).note == 10**400
+
+
+@pytest.mark.parametrize("cls", [VectorScaling, MatrixScaling, DirichletCalibration])
+@pytest.mark.parametrize("bad_row_sum", ["foo", 1.5, [1.0], torch.tensor(1.0), torch.ones(2)])
+def test_fitted_affine_row_sum_tampering_is_rejected(tmp_path, cls, bad_row_sum):
+    g = torch.Generator().manual_seed(0)
+    z = torch.randn(2, 3, 4, 4, generator=g)
+    cal = cls(device="cpu", max_iter=2).fit(z, z.argmax(1))
+    path = tmp_path / "row_sum.pt"
+    cal.save(path)
+    payload = torch.load(path, weights_only=True)
+    payload["state"]["row_sum"] = bad_row_sum
+    torch.save(payload, path)
+    with pytest.raises(ValueError, match="unexpected saved parameter row_sum"):
+        load_calibrator(path)
+
+
+def test_lazy_third_party_missing_state_field_raises_value_error(tmp_path, registry_copy):
+    register_calibrator("v06_lazy_state")(LazyStateCalibrator)
+    g = torch.Generator().manual_seed(11)
+    z = torch.randn(2, 3, 4, 4, generator=g)
+    cal = LazyStateCalibrator(device="cpu").fit(z, z.argmax(1))
+    path = tmp_path / "lazy_missing.pt"
+    cal.save(path)
+    payload = torch.load(path, weights_only=True)
+    del payload["state"]["coef"]
+    torch.save(payload, path)
+    with pytest.raises(ValueError, match="invalid saved calibrator state"):
         load_calibrator(path)
 
 

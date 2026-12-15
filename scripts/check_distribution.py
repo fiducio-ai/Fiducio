@@ -30,15 +30,32 @@ def check(dist: Path) -> None:
         for name in names:
             if name.startswith("fiducio/") and files.get("src/" + name) != wheel.read(name):
                 raise ValueError(f"wheel/sdist source mismatch: {name}")
-        record = next(n for n in names if n.endswith(".dist-info/RECORD"))
+        for name, content in files.items():
+            if name.startswith("src/fiducio/"):
+                wheel_name = name[len("src/") :]
+                if wheel_name not in names or wheel.read(wheel_name) != content:
+                    raise ValueError(f"wheel/sdist source mismatch: {wheel_name}")
+        record = next((n for n in names if n.endswith(".dist-info/RECORD")), None)
+        if record is None:
+            raise ValueError("wheel is missing RECORD")
+        recorded = set()
         for name, digest, size in csv.reader(io.StringIO(wheel.read(record).decode())):
-            if digest:
-                content = wheel.read(name)
-                expected = "sha256=" + base64.urlsafe_b64encode(
-                    hashlib.sha256(content).digest()
-                ).decode().rstrip("=")
-                if digest != expected or int(size) != len(content):
-                    raise ValueError(f"invalid wheel record: {name}")
+            recorded.add(name)
+            if not digest:
+                if name != record:
+                    raise ValueError(f"wheel record is missing a digest: {name}")
+                continue
+            content = wheel.read(name)
+            expected = "sha256=" + base64.urlsafe_b64encode(
+                hashlib.sha256(content).digest()
+            ).decode().rstrip("=")
+            if digest != expected or int(size) != len(content):
+                raise ValueError(f"invalid wheel record: {name}")
+        for name in names:
+            if name != record and not name.endswith("/") and name not in recorded:
+                raise ValueError(f"wheel record is missing: {name}")
+        if record not in recorded:
+            raise ValueError("wheel RECORD is missing its own entry")
         for required in [
             "docs/paper/index.html",
             "docs/paper/assets/page.js",
@@ -55,7 +72,7 @@ def check(dist: Path) -> None:
         for path in Path("docs/paper").rglob("*"):
             if path.is_file() and files.get(path.as_posix()) != path.read_bytes():
                 raise ValueError(f"sdist missing or changed page asset: {path}")
-        if any("/paper/" in name for name in names):
+        if any(name.startswith("paper/") or "/paper/" in name for name in names):
             raise ValueError("project page must not be bundled in the runtime wheel")
     print("Distribution contents, RECORD and source parity verified")
 

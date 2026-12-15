@@ -39,6 +39,33 @@ MapLocation = str | torch.device
 _logger = get_logger(__name__)
 
 
+def _has_non_finite_plain(value: Any) -> bool:
+    if isinstance(value, numbers.Integral):
+        return False
+    if isinstance(value, numbers.Real):
+        try:
+            return not math.isfinite(float(value))
+        except OverflowError:
+            return False
+    if isinstance(value, numbers.Complex):
+        try:
+            return not (math.isfinite(value.real) and math.isfinite(value.imag))
+        except (OverflowError, TypeError):
+            return True
+    if torch.is_tensor(value):
+        if value.layout != torch.strided:
+            return True
+        try:
+            return not bool(torch.isfinite(value).all())
+        except (RuntimeError, TypeError):
+            return True
+    if isinstance(value, dict):
+        return any(_has_non_finite_plain(k) or _has_non_finite_plain(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_has_non_finite_plain(item) for item in value)
+    return False
+
+
 def _validate_state(
     calibrator: Any, state: dict[str, Any], classes: int | None, fitted: bool
 ) -> None:
@@ -87,6 +114,12 @@ def _validate_state(
             if name in expected or (fitted and builtin and name != "row_sum"):
                 raise ValueError(f"missing saved parameter {name}")
             continue
+        if name == "row_sum" and cid in {
+            "vector_scaling",
+            "matrix_scaling",
+            "dirichlet_calibration",
+        }:
+            raise ValueError("unexpected saved parameter row_sum")
         if (
             name not in expected
             and not fitted
@@ -98,7 +131,7 @@ def _validate_state(
         if not torch.is_tensor(value):
             # Plain Python values are part of the format; only the built-in
             # layouts (and tensor-valued subclass defaults) must stay tensors.
-            if isinstance(value, numbers.Real) and not math.isfinite(value):
+            if _has_non_finite_plain(value):
                 raise ValueError(f"saved parameter {name} must be finite")
             if name in expected or (template is not None and torch.is_tensor(template.get(name))):
                 raise ValueError(f"saved parameter {name} must be a finite floating tensor")
@@ -314,6 +347,9 @@ def load_calibrator(
         raise ValueError(f"invalid saved calibrator configuration: {exc}") from exc
     _validate_state(calibrator, payload["state"], classes, fitted)
     calibrator._num_classes = classes
-    calibrator._set_state(payload["state"])
+    try:
+        calibrator._set_state(payload["state"])
+    except Exception as exc:
+        raise ValueError(f"invalid saved calibrator state: {exc}") from exc
     calibrator._fitted = fitted
     return calibrator

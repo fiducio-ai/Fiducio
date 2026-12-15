@@ -35,12 +35,18 @@ def test_zero_size_spatial_batch():
 
 def test_single_valid_voxel():
     """Test fitting with only one valid voxel (too few for some calibrators)."""
+    torch.manual_seed(0)
     cal = TemperatureScaling()
     logits = torch.randn(1, 3, 1, 1)
     labels = torch.randint(0, 3, (1, 1, 1))
     # TS should work with 1 voxel.
     cal.fit(logits, labels)
-    assert cal.transform(logits).shape == (1, 3, 1, 1)
+    probs = cal.transform(logits)
+    assert probs.shape == (1, 3, 1, 1)
+    assert torch.isfinite(probs).all()
+    assert (probs >= 0).all()
+    torch.testing.assert_close(probs.sum(dim=1), torch.ones(1, 1, 1))
+    torch.testing.assert_close(probs, torch.softmax(logits / cal.temperature, dim=1))
 
 
 def test_class_absent_during_fit():
@@ -82,19 +88,22 @@ def test_tiny_temperature():
 
 def test_non_contiguous_tensors():
     """Verify support for transposed or non-contiguous tensors."""
+    torch.manual_seed(0)
     cal = TemperatureScaling()
     logits = torch.randn(2, 3, 4, 4).transpose(2, 3)
-    labels = torch.randint(0, 3, (2, 4, 4)).transpose(0, 1)  # This is wrong shape, use:
-    labels = torch.randint(0, 3, (2, 4, 4)).contiguous()
-    # Fix labels shape to match
-    logits = torch.randn(2, 3, 4, 4).permute(0, 1, 3, 2)
-    labels = torch.randint(0, 3, (2, 4, 4)).permute(0, 2, 1)  # Wait, labels are (B, *spatial)
-    # Correct:
-    logits = torch.randn(2, 3, 4, 4).transpose(2, 3)
     labels = torch.randint(0, 3, (2, 4, 4)).transpose(1, 2)
+    assert not logits.is_contiguous() and not labels.is_contiguous()
 
     cal.fit(logits, labels)
-    assert cal.transform(logits).shape == (2, 3, 4, 4)
+    probs = cal.transform(logits)
+    assert probs.shape == (2, 3, 4, 4)
+    assert torch.isfinite(probs).all()
+    torch.testing.assert_close(probs.sum(dim=1), torch.ones(2, 4, 4))
+    torch.testing.assert_close(probs, cal.transform(logits.contiguous()))
+
+    reference = TemperatureScaling().fit(logits.contiguous(), labels.contiguous())
+    assert cal.temperature == pytest.approx(reference.temperature)
+    torch.testing.assert_close(probs, reference.transform(logits))
 
 
 def test_float16_stability():
@@ -146,6 +155,7 @@ def test_C1_calibrator():
 
 def test_single_valid_voxel_mask():
     """Test fitting with a mask that leaves only one voxel."""
+    torch.manual_seed(0)
     cal = TemperatureScaling()
     logits = torch.randn(2, 3, 4, 4)
     labels = torch.randint(0, 3, (2, 4, 4))
@@ -153,7 +163,14 @@ def test_single_valid_voxel_mask():
     mask[0, 0, 0] = True
 
     cal.fit(logits, labels, mask=mask)
-    assert cal.transform(logits).shape == (2, 3, 4, 4)
+    probs = cal.transform(logits)
+    assert probs.shape == (2, 3, 4, 4)
+    assert torch.isfinite(probs).all()
+    torch.testing.assert_close(probs.sum(dim=1), torch.ones(2, 4, 4))
+    masked_probs = cal.transform(logits, mask=mask)
+    flat = masked_probs.permute(0, 2, 3, 1)
+    assert torch.all(flat[~mask] == 0)
+    torch.testing.assert_close(flat[mask], probs.permute(0, 2, 3, 1)[mask])
 
 
 def test_saturated_probs_input():

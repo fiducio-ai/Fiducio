@@ -20,6 +20,26 @@ from fiducio import (
 )
 
 
+def test_report_curve_bin_edges_do_not_depend_on_default_dtype():
+    logits, labels = noisy_logits(n_images=6, scale=2.0)
+    probs = to_probs(logits)
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float32)
+        report_f32 = diagnose(logits, labels, n_boot=0)
+        curve_f32 = reliability_curve(probs, labels)
+        torch.set_default_dtype(torch.float64)
+        report_f64 = diagnose(logits, labels, n_boot=0)
+        curve_f64 = reliability_curve(probs, labels)
+    finally:
+        torch.set_default_dtype(previous)
+    assert report_f64.curve.bin_edges.dtype == torch.float64
+    assert torch.equal(report_f64.curve.bin_edges, report_f32.curve.bin_edges)
+    assert torch.equal(report_f64.curve.bin_edges, curve_f64.bin_edges)
+    assert torch.equal(curve_f64.bin_edges, curve_f32.bin_edges)
+    assert report_f64 == report_f32
+
+
 class IdentityModel(torch.nn.Module):
     """Return its input unchanged, with one parameter to check no-grad inference."""
 

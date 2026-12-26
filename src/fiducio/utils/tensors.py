@@ -32,10 +32,11 @@ _PROB_SUM_ATOL = 1e-3
 def resolve_device(device: str | torch.device | None) -> torch.device:
     """Resolve a device specification to a concrete :class:`torch.device`.
 
-    ``None`` selects CUDA when available, otherwise CPU.
+    ``None`` selects CPU, avoiding silent host-to-GPU transfers when callers pass
+    CPU tensors on a machine with a GPU. Pass ``"cuda"`` explicitly to use a GPU.
     """
     if device is None:
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return torch.device("cpu")
     return torch.device(device)
 
 

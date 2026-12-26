@@ -83,3 +83,25 @@ def test_soft_targets_on_cuda(calibrator_id):
     q = (logits / 2).softmax(1).cuda()
     cal = make_calibrator(calibrator_id, device="cuda", max_iter=3).fit(logits.cuda(), q)
     assert torch.isfinite(cal.transform(logits.cuda())).all()
+
+
+def test_default_device_stays_cpu_on_a_cuda_host():
+    from fiducio import TemperatureScaling
+
+    logits, labels = synthetic_logits((2, 3, 4, 4), seed=84)
+    cal = TemperatureScaling()
+    assert cal.device.type == "cpu"
+    out = cal.fit_transform(logits, labels)
+    assert out.device.type == "cpu"
+
+
+@pytest.mark.parametrize("calibrator_id", ALL_CALIBRATOR_IDS)
+def test_cpu_cuda_probability_parity(calibrator_id):
+    logits, labels = synthetic_logits((3, 3, 8, 8), seed=85)
+    cpu_cal = make_calibrator(calibrator_id, device="cpu", max_iter=5).fit(logits, labels)
+    cuda_cal = make_calibrator(calibrator_id, device="cuda", max_iter=5).fit(
+        logits.cuda(), labels.cuda()
+    )
+    out_cpu = cpu_cal.transform(logits)
+    out_cuda = cuda_cal.transform(logits.cuda()).cpu()
+    torch.testing.assert_close(out_cuda, out_cpu, rtol=1e-4, atol=1e-4)

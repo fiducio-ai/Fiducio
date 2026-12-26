@@ -88,6 +88,7 @@ Every calibrator exposes the same API:
 `fit(predictions, targets, mask=None)`, `transform`, `predict_proba`,
 `fit_transform`, `save`, and the top-level `load_calibrator`. `transform`
 returns probabilities; `decision_function` returns calibrated logits.
+The calibrator `device` defaults to CPU; pass `device="cuda"` for a GPU.
 See [Concepts](https://fiducio-ai.github.io/Fiducio/concepts/).
 
 ## Accepted tensor shapes

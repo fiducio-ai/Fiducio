@@ -72,6 +72,7 @@ class EnsembleTemperatureScaling(Calibrator):
     """
 
     _input_space = "logits"
+    _stopping_config = True
 
     def __init__(
         self,
@@ -95,6 +96,13 @@ class EnsembleTemperatureScaling(Calibrator):
         self.temperature: float = max(float(init_temperature), _T_EPS)
         self.weights: torch.Tensor = torch.tensor(
             [1.0, 0.0, 0.0], dtype=torch.float32, device=self.device
+        )
+
+    def _validate_hyperparameters(self) -> None:
+        super()._validate_hyperparameters()
+        self.init_temperature = positive_finite(self.init_temperature, "init_temperature")
+        self.optimizer, self.lr, self.max_iter = resolve_optimizer(
+            self.optimizer, self.lr, self.max_iter
         )
 
     def _fit_weights(self, z_flat: torch.Tensor, y_flat: torch.Tensor, num_classes: int) -> None:

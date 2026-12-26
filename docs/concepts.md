@@ -91,7 +91,7 @@ For soft targets, use a mask; `ignore_index` applies only to hard labels.
 ## Device and dtype
 
 - Computation runs on the calibrator's `device` (`cpu`/`cuda`); `None` selects
-  CUDA when available.
+  CPU. Pass `device="cuda"` explicitly to run on a GPU.
 - Predictions compute in `float32`; labels use `int64` and distributions remain
   floating. Isotonic coordinates and PAVA use `float64`.
 - Saved calibrators **load on CPU by default**; pass `map_location="cuda"` to
@@ -103,7 +103,11 @@ The nine parametric calibrators are fitted by gradient descent and expose an
 `optimizer` argument. Binary isotonic regression uses weighted PAVA instead:
 
 - `optimizer="adam"` (default) — Adam, matching the common reference
-  implementations; robust and the safe choice.
+  implementations; robust and the safe choice. Temperature scaling (including
+  the first stage of `EnsembleTemperatureScaling`) parameterises the
+  temperature as `1e-6 + exp(raw)` with Adam betas `(0.9, 0.9)`, so an extreme
+  optimum on noisy labels is reachable within the default budget while the
+  `1e-6` floor is preserved.
 - `optimizer="lbfgs"` — L-BFGS with strong-Wolfe line search, an alternative for
   full-batch fitting. Convergence depends on the data and objective.
 
@@ -215,7 +219,9 @@ With a `mask`, values are only checked at valid positions, so masked-out padding
 may hold anything (including NaN) and comes out of `transform` as 0. The
 sum-to-1 tolerance for probabilities is `1e-3`, widened to twice the machine
 epsilon for float16/bfloat16 inputs. A failed refit preserves the complete
-previous fitted state. Non-finite losses or learned parameters raise an error
+previous fitted state. Invalid hyperparameters assigned after construction are
+rejected by `fit`, `get_config` and `save` before any file is written.
+Non-finite losses or learned parameters raise an error
 rather than producing a fitted object.
 
 Adam considers the initial state and every updated state. It restores the true

@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `device=None` (the default) now resolves to CPU instead of auto-selecting
+  CUDA, so CPU inputs stay on CPU and return CPU outputs even on a GPU host.
+  Pass `device="cuda"` explicitly to run on a GPU.
+- Temperature scaling (and the temperature stage of ensemble temperature
+  scaling) now parameterises the temperature exponentially
+  (`T = 1e-6 + exp(raw)`) with Adam betas `(0.9, 0.9)`, so extreme temperatures
+  on noisy labels are reached within the default iteration budget while the
+  documented `1e-6` floor is preserved.
+
+### Fixed
+
+- `min_delta` and `lr_factor` passed to a gradient-fitted calibrator's
+  constructor are validated and kept even when `patience`/`lr_patience` are
+  unset, and are included in `get_config()` / saved checkpoints.
+- Hyperparameters mutated after construction are validated at the start of
+  `fit`, `get_config` and `save_calibrator`; invalid values such as
+  `max_iter=0`, `lr<0`, negative regularization or isotonic `n_bins=0` raise a
+  clear `ValueError` without writing an unloadable checkpoint.
+
+### Performance
+
+- Class-conditional calibrators (`CMSAP`, `CMSOP`) cache competitor indices,
+  use analytic affine/regularization terms with vectorized regularization, skip
+  the regularizer entirely when `lambda_reg == mu_reg == 0`, and route rows in
+  stable class groups without per-class GPU syncs. On an RTX A4500 at
+  `C=150, N=10,000, max_iter=5`, `CMSAP` fit drops from 21.95 s to 1.38 s and
+  `transform` from 995 ms to 19.8 ms; `CMSOP` fit drops from 2.58 s to 0.44 s.
+
+### CI
+
+- Added a scheduled/manual CUDA workflow (`.github/workflows/cuda.yml`) for a
+  self-hosted GPU runner, running the full test suite including CUDA tests,
+  default-device checks, and CPU/GPU probability parity.
+
 ## [0.6.1] - 2026-12-15
 
 ### Fixed

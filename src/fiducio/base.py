@@ -17,7 +17,7 @@ from .utils import (
     validate_predictions,
     validate_targets,
 )
-from .utils.stopping import StoppingRule, resolve_stopping
+from .utils.stopping import StoppingRule, resolve_stopping, validate_stopping_values
 from .utils.tensors import prepare_targets, validation_positions
 
 DeviceLike = str | torch.device
@@ -54,7 +54,7 @@ class Calibrator(ABC):
     ignore_index:
         Label value excluded from fitting (default ``-100``).
     device:
-        Computation device. ``None`` selects CUDA when available, else CPU.
+        Computation device. Defaults to CPU; pass ``"cuda"`` for a GPU.
 
     Notes
     -----
@@ -81,6 +81,8 @@ class Calibrator(ABC):
     _input_space: str = "logits"
     #: Whether ``fit`` accepts validation data for early stopping.
     _supports_early_stopping: bool = True
+    #: Whether ``get_config`` includes the shared early-stopping parameters.
+    _stopping_config: bool = False
 
     def __init__(
         self,
@@ -165,6 +167,7 @@ class Calibrator(ABC):
         recorded. No state from the previous fit is reused. If fitting fails,
         the previous state is preserved. Model outputs are detached from autograd.
         """
+        self._validate_hyperparameters()
         preds, tgts, msk = self._prepare(predictions, targets, mask, with_targets=True)
         assert tgts is not None  # guaranteed by with_targets=True
         num_classes = validate_predictions(
@@ -179,7 +182,6 @@ class Calibrator(ABC):
             raise ValueError(
                 "no valid voxels to fit on (all positions are masked out or equal ignore_index)"
             )
-        self._refresh_stopping()
         val_data = self._prepare_validation(
             val_predictions, val_targets, val_mask, num_classes=num_classes
         )
@@ -294,19 +296,17 @@ class Calibrator(ABC):
 
     def get_config(self) -> dict[str, Any]:
         """Return constructor keyword arguments (excluding ``device``)."""
-        self._refresh_stopping()
+        self._validate_hyperparameters()
         config: dict[str, Any] = {
             "input_type": self.input_type,
             "ignore_index": self.ignore_index,
         }
         config.update(self._constructor_config())
-        if self._stopping is not None:
-            config.update(
-                patience=self.patience,
-                min_delta=self.min_delta,
-                lr_patience=self.lr_patience,
-                lr_factor=self.lr_factor,
-            )
+        if self._stopping_config:
+            config["min_delta"] = self.min_delta
+            config["lr_factor"] = self.lr_factor
+            if self._stopping is not None:
+                config.update(patience=self.patience, lr_patience=self.lr_patience)
         return config
 
     def __repr__(self) -> str:
@@ -352,12 +352,9 @@ class Calibrator(ABC):
         lr_factor: float,
     ) -> None:
         """Validate and store early-stopping settings (call after ``optimizer`` is set)."""
-        self._stopping = resolve_stopping(optimizer, patience, min_delta, lr_patience, lr_factor)
-        if self._stopping is not None:
-            self.patience = self._stopping.patience
-            self.min_delta = self._stopping.min_delta
-            self.lr_patience = self._stopping.lr_patience
-            self.lr_factor = self._stopping.lr_factor
+        settings = validate_stopping_values(optimizer, patience, min_delta, lr_patience, lr_factor)
+        self._stopping = resolve_stopping(optimizer, *settings)
+        self.patience, self.min_delta, self.lr_patience, self.lr_factor = settings
 
     def _refresh_stopping(self) -> None:
         """Re-resolve early stopping from the current attributes.
@@ -368,6 +365,13 @@ class Calibrator(ABC):
         self._init_stopping(
             self.optimizer, self.patience, self.min_delta, self.lr_patience, self.lr_factor
         )
+
+    def _validate_hyperparameters(self) -> None:
+        """Validate mutable constructor attributes before fit/config/save."""
+        if self.input_type not in {"logits", "probs"}:
+            raise ValueError(f"input_type must be 'logits' or 'probs', got {self.input_type!r}")
+        self.ignore_index = int(self.ignore_index)
+        self._refresh_stopping()
 
     def _prepare_validation(
         self,

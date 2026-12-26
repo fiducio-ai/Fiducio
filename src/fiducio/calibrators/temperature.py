@@ -21,10 +21,10 @@ class TemperatureScaling(Calibrator):
 
     The temperature is constrained to ``[1e-6, inf)``: a smaller
     ``init_temperature`` is raised to ``1e-6`` and fitting cannot return below
-    that floor. For an extreme optimum (a very large temperature on noisy
-    labels) the default Adam budget may stop early because each step moves the
-    parameter by at most about ``lr``; use ``optimizer='lbfgs'`` or a larger
-    ``max_iter`` then.
+    that floor. Fitting parameterises ``T = 1e-6 + exp(raw)``, which behaves
+    like ``log(T)`` for large temperatures, so extreme optima (very large
+    temperatures on noisy labels) remain reachable within the default Adam
+    budget while the gradient stays non-zero near the floor.
 
     Parameters
     ----------
@@ -50,6 +50,7 @@ class TemperatureScaling(Calibrator):
     """
 
     _input_space = "logits"
+    _stopping_config = True
 
     def __init__(
         self,
@@ -71,6 +72,13 @@ class TemperatureScaling(Calibrator):
         self.optimizer, self.lr, self.max_iter = resolve_optimizer(optimizer, lr, max_iter)
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
         self.temperature: float = max(float(init_temperature), _T_EPS)
+
+    def _validate_hyperparameters(self) -> None:
+        super()._validate_hyperparameters()
+        self.init_temperature = positive_finite(self.init_temperature, "init_temperature")
+        self.optimizer, self.lr, self.max_iter = resolve_optimizer(
+            self.optimizer, self.lr, self.max_iter
+        )
 
     def _fit_core(self, z_flat: torch.Tensor, y_flat: torch.Tensor, num_classes: int) -> None:
         self.temperature = fit_temperature(

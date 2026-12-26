@@ -1,0 +1,40 @@
+# CUDA coverage. Requires a self-hosted Linux runner labelled ``gpu`` with a
+# working NVIDIA driver; runs on a weekly schedule and on manual dispatch so
+# ordinary PRs are not blocked when the GPU runner is offline.
+name: CUDA
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  cuda:
+    name: CUDA tests and CPU/GPU parity
+    runs-on: [self-hosted, linux, gpu]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.12.3"
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install CUDA PyTorch
+        run: |
+          uv sync --locked --no-install-project
+          torch_version="$(uv run --no-sync python -c 'import torch; print(torch.__version__.split("+")[0])')"
+          uv pip install --reinstall "torch==${torch_version}" --index-url https://download.pytorch.org/whl/cu130
+          uv pip install --no-deps -e .
+          uv run --no-sync python -c 'import torch; assert torch.cuda.is_available(), torch.__version__'
+      - name: Run the test suite on a CUDA host
+        env:
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          MPLBACKEND: Agg
+        run: uv run --no-sync pytest -q

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
 ### Changed
 
 - `device=None` (the default) now resolves to CPU instead of auto-selecting
@@ -34,8 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   use analytic affine/regularization terms with vectorized regularization, skip
   the regularizer entirely when `lambda_reg == mu_reg == 0`, and route rows in
   stable class groups without per-class GPU syncs. On an RTX A4500 at
-  `C=150, N=10,000, max_iter=5`, `CMSAP` fit drops from 21.95 s to 1.38 s and
-  `transform` from 995 ms to 19.8 ms; `CMSOP` fit drops from 2.58 s to 0.44 s.
+  `C=150, N=10,000, max_iter=5`, `CMSAP` fit drops from 21.95 s to 0.44 s and
+  `transform` from 995 ms to 20.5 ms; `CMSOP` fit drops from 2.58 s to 0.42 s
+  and `transform` from 33.9 ms to 26.9 ms.
 
 ### CI
 
@@ -381,7 +384,8 @@ Calibration in Semantic Segmentation* (Transactions on Machine Learning Research
   reliability figure (`examples/readme_figure.py`), locked uv development
   environments and a CI matrix for Python 3.10, 3.11 and 3.12.
 
-[Unreleased]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/fiducio-ai/Fiducio/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.4.0...v0.6.0
 [0.4.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.3.1...v0.4.0

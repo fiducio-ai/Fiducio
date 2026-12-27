@@ -128,6 +128,9 @@ calibration set.
   overfit, preserves the argmax up to floating-point ties and rounding, and is a
   useful baseline for over- or under-confidence. Its temperature is constrained
   to `[1e-6, inf)`; a smaller `init_temperature` is raised to that floor.
+  `TemperatureScaling()` defaults to `optimizer="lbfgs"` when early stopping is
+  unset; passing `patience`/`lr_patience` without an explicit `optimizer` selects
+  `"adam"`, since early stopping is Adam-only.
 - **Need per-class flexibility?** Try `VectorScaling`, then `MatrixScaling`. Use
   the off-diagonal/bias regularisation (`lambda_reg`, `mu_reg`) when the number
   of classes is large relative to the calibration set, to avoid overfitting.
@@ -150,6 +153,16 @@ calibration set.
   fits a nondecreasing, piecewise-linear map on equal-mass bins. Unlike the
   parametric maps it can pull extreme scores toward the last bin mean when the
   top-confidence voxels weigh less than one bin; tune `n_bins` for your data.
+
+## Fitting large 3D volumes
+
+Every calibrator can fit directly from a `(model, loader)` stream for large 3D
+volumes: `fit_loader(model, loader, ...)` streams batches and fits on a bounded
+voxel sample rather than materialising every voxel in memory.
+`collect_voxel_sample` exposes the sampled voxels for reuse. The sample is
+subsampled, not the full voxel population, so choose and record the sampling
+policy; see [Concepts](concepts.md#memory-and-large-volumes) and the
+[nnU-Net v2](guides/nnunet.md) and [MONAI](guides/monai.md) guides.
 
 ## Regularisation
 

@@ -109,7 +109,7 @@ jobs:
           cd "$RUNNER_TEMP"
           "$python" -c 'import os, fiducio; from pathlib import Path; assert "site-packages" in Path(fiducio.__file__).parts; assert fiducio.__version__ == os.environ["EXPECTED_VERSION"], (fiducio.__version__, os.environ["EXPECTED_VERSION"])'
           "$python" -m pytest "$GITHUB_WORKSPACE/tests" -c "$GITHUB_WORKSPACE/pyproject.toml" --cov=fiducio --cov-report=term-missing
-          for example in basic_segmentation_calibration pytorch_model_calibration reliability_diagram ensemble_pooling multi_rater_calibration readme_figure; do
+          for example in basic_segmentation_calibration pytorch_model_calibration reliability_diagram ensemble_pooling multi_rater_calibration readme_figure compare_and_audit; do
             "$python" "$GITHUB_WORKSPACE/examples/$example.py"
           done
           "$python" "$GITHUB_WORKSPACE/examples/tutorial_oxford_pets.py" --smoke --out "$RUNNER_TEMP/tutorial.png"

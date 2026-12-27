@@ -20,6 +20,10 @@ from ..utils.tensors import positive_finite
 
 #: Floor applied to every fitted temperature (and the initial value).
 _T_EPS = 1e-6
+#: Safe float32 log-temperature bounds so ``exp(raw_t)`` never overflows during
+#: L-BFGS strong-Wolfe line search (``exp(85) ~= 8.2e36 < float32.max``).
+_RAW_T_MIN = -30.0
+_RAW_T_MAX = 85.0
 
 
 def resolve_optimizer(
@@ -110,7 +114,19 @@ def minimize(
 
     check_params()
     if optimizer == "lbfgs":
-        lbfgs = torch.optim.LBFGS(params, lr=lr, max_iter=max_iter, line_search_fn="strong_wolfe")
+        if params and params[0].dtype == torch.float64:
+            lbfgs = torch.optim.LBFGS(
+                params,
+                lr=lr,
+                max_iter=max_iter,
+                tolerance_grad=1e-12,
+                tolerance_change=1e-15,
+                line_search_fn="strong_wolfe",
+            )
+        else:
+            lbfgs = torch.optim.LBFGS(
+                params, lr=lr, max_iter=max_iter, line_search_fn="strong_wolfe"
+            )
 
         def closure() -> torch.Tensor:
             lbfgs.zero_grad()
@@ -119,7 +135,14 @@ def minimize(
             check_params(gradients=True)
             return loss
 
-        lbfgs.step(closure)
+        try:
+            lbfgs.step(closure)
+        except RuntimeError as exc:
+            if "overflow" in str(exc).lower():
+                raise ValueError(
+                    "optimization produced non-finite parameters or gradients"
+                ) from exc
+            raise
         check_params()
         with torch.no_grad():
             checked_loss()
@@ -212,26 +235,35 @@ def fit_temperature(
     monitored only when both are given.
     """
     init = max(init_temperature, _T_EPS)
+    # Keep the starting point strictly inside the clamp interval because
+    # torch.clamp has zero derivative at and beyond its exact endpoints.
+    init_raw = max(_RAW_T_MIN + 1e-3, min(_RAW_T_MAX - 1e-3, math.log(init)))
     # Parameterise T = floor + exp(raw): for large T this behaves like log(T)
     # so extreme temperatures (e.g. near-uniform predictions) are reachable
     # within the default iteration budget, while the positive exp term keeps
     # the gradient non-zero near the documented floor (unlike a clamped log-T).
-    raw_t = torch.tensor(math.log(init), dtype=torch.float32, device=z_flat.device).requires_grad_(
-        True
-    )
+    # Evaluate L-BFGS in float64 (matching EnsembleTemperatureScaling) so
+    # small-scale / underconfident logits do not stall on float32 ULP rounding.
+    use_double = normalize_optimizer(optimizer) == "lbfgs"
+    dtype = torch.float64 if use_double else torch.float32
+    z_work = z_flat.double() if use_double else z_flat
+    y_work = y_flat.double() if (use_double and y_flat.is_floating_point()) else y_flat
+    raw_t = torch.tensor(init_raw, dtype=dtype, device=z_flat.device).requires_grad_(True)
 
     def temperature() -> torch.Tensor:
-        return _T_EPS + torch.exp(raw_t)
+        return _T_EPS + torch.exp(raw_t.clamp(_RAW_T_MIN, _RAW_T_MAX))
 
     def loss_fn() -> torch.Tensor:
-        return F.cross_entropy(z_flat / temperature(), y_flat)
+        return F.cross_entropy(z_work / temperature(), y_work)
 
     val_fn = None
     if val is not None:
         z_val, y_val = val
+        z_val_work = z_val.double() if use_double else z_val
+        y_val_work = y_val.double() if (use_double and y_val.is_floating_point()) else y_val
 
         def val_fn() -> torch.Tensor:
-            return F.cross_entropy(z_val / temperature(), y_val)
+            return F.cross_entropy(z_val_work / temperature(), y_val_work)
 
     minimize(
         optimizer,

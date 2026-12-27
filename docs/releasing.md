@@ -78,3 +78,4 @@ These settings are now enforced in the GitHub UI.
 | Private vulnerability reporting | disabled | enabled (needed by `SECURITY.md`) |
 | Immutable releases | disabled | enabled for new releases; existing `v0.1.0` is not modified |
 | PyPI Trusted Publisher | configured for `publish-pypi.yml`, environment `pypi` | unchanged; check the workflow filename and environment still match |
+| Discussions | disabled | enabled (used by `.github/ISSUE_TEMPLATE/config.yml`) |

@@ -9,6 +9,12 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
+from .sampling import (
+    _validate_model_and_loader,
+    _validate_positive_int,
+    _validate_sampling_args,
+    collect_voxel_sample,
+)
 from .utils import (
     flatten_valid,
     resolve_device,
@@ -167,25 +173,31 @@ class Calibrator(ABC):
         recorded. No state from the previous fit is reused. If fitting fails,
         the previous state is preserved. Model outputs are detached from autograd.
         """
-        self._validate_hyperparameters()
-        preds, tgts, msk = self._prepare(predictions, targets, mask, with_targets=True)
+        candidate = deepcopy(self)
+        candidate._validate_hyperparameters()
+        preds, tgts, msk = candidate._prepare(predictions, targets, mask, with_targets=True)
         assert tgts is not None  # guaranteed by with_targets=True
         num_classes = validate_predictions(
             preds,
-            input_type=self.input_type,
-            mask=validation_positions(preds, tgts, msk, self.ignore_index),
+            input_type=candidate.input_type,
+            mask=validation_positions(preds, tgts, msk, candidate.ignore_index),
         )
-        validate_targets(preds, tgts, msk, num_classes=num_classes, ignore_index=self.ignore_index)
-        canonical = self._to_canonical(preds)
-        z_flat, y_flat = flatten_valid(canonical, tgts, msk, self.ignore_index)
+        validate_targets(
+            preds, tgts, msk, num_classes=num_classes, ignore_index=candidate.ignore_index
+        )
+        canonical = candidate._to_canonical(preds)
+        z_flat, y_flat = flatten_valid(canonical, tgts, msk, candidate.ignore_index)
+        if z_flat.is_inference():
+            z_flat = z_flat.clone()
+        if y_flat.is_inference():
+            y_flat = y_flat.clone()
         if z_flat.shape[0] == 0:
             raise ValueError(
                 "no valid voxels to fit on (all positions are masked out or equal ignore_index)"
             )
-        val_data = self._prepare_validation(
+        val_data = candidate._prepare_validation(
             val_predictions, val_targets, val_mask, num_classes=num_classes
         )
-        candidate = deepcopy(self)
         candidate._num_classes = num_classes
         candidate._val = val_data
         try:
@@ -193,8 +205,131 @@ class Calibrator(ABC):
         finally:
             candidate._val = None
         candidate._fitted = True
-        self.__dict__.update(candidate.__dict__)
+        self._commit_candidate(candidate)
         return self
+
+    @torch.inference_mode(False)
+    def fit_loader(
+        self,
+        model: Any,
+        loader: Any,
+        *,
+        max_voxels: int = 200_000,
+        strategy: str = "stratified",
+        seed: int | None = 0,
+        inference_device: DeviceLike | None = None,
+        val_loader: Any | None = None,
+        val_max_voxels: int | None = None,
+    ) -> Calibrator:
+        """Fit the calibrator by streaming a model and DataLoader with bounded memory.
+
+        Collects at most ``max_voxels`` valid voxels on CPU via
+        :func:`fiducio.sampling.collect_voxel_sample` (without changing
+        ``model.training``) and delegates to :meth:`fit`.
+
+        Parameters
+        ----------
+        model:
+            Callable or :class:`torch.nn.Module` returning ``(B, C, *spatial)``
+            logits or probabilities (matching ``self.input_type``).
+        loader:
+            Iterable yielding ``(inputs, targets)`` or ``(inputs, targets, mask)``
+            batches for calibration fitting.
+        max_voxels:
+            Maximum number of valid calibration voxels retained on CPU
+            (default ``200_000``).
+        strategy:
+            ``"stratified"`` (default) or ``"uniform"`` voxel sampling.
+        seed:
+            Random seed for voxel sampling (default ``0``), or ``None``.
+        inference_device:
+            Device used to run ``model`` forward passes. ``None`` defaults to
+            the model's first parameter/buffer device (or CPU). Calibration
+            fitting itself still runs on ``self.device``.
+        val_loader:
+            Optional validation loader for early stopping (required when
+            ``patience`` or ``lr_patience`` is configured, rejected otherwise).
+        val_max_voxels:
+            Maximum number of valid validation voxels retained when
+            ``val_loader`` is given. Defaults to ``max_voxels``.
+        """
+        candidate = deepcopy(self)
+        candidate._validate_hyperparameters()
+        if candidate._stopping is not None and val_loader is None:
+            raise ValueError(
+                "early stopping (patience / lr_patience) requires val_loader in fit_loader()"
+            )
+        if val_loader is not None and not candidate._supports_early_stopping:
+            raise ValueError(
+                f"{type(candidate).__name__} does not support early stopping; omit val_loader"
+            )
+        if val_loader is not None and candidate._stopping is None:
+            raise ValueError(
+                "val_loader was given but early stopping is not configured; set "
+                "patience and/or lr_patience on the calibrator"
+            )
+        _validate_model_and_loader(model, loader, loader_name="loader")
+        if val_loader is not None:
+            _validate_model_and_loader(model, val_loader, loader_name="val_loader")
+        resolved_max, resolved_strategy, resolved_seed, _ = _validate_sampling_args(
+            max_voxels=max_voxels,
+            strategy=strategy,
+            seed=seed,
+            input_type=candidate.input_type,
+            ignore_index=candidate.ignore_index,
+        )
+        resolved_val_max = (
+            resolved_max
+            if val_max_voxels is None
+            else _validate_positive_int(val_max_voxels, "val_max_voxels")
+        )
+
+        sample = collect_voxel_sample(
+            model,
+            loader,
+            max_voxels=resolved_max,
+            strategy=resolved_strategy,
+            seed=resolved_seed,
+            device=inference_device,
+            input_type=candidate.input_type,
+            ignore_index=candidate.ignore_index,
+        )
+        if val_loader is not None:
+            val_seed = None if resolved_seed is None else (resolved_seed + 1) & ((1 << 63) - 1)
+            val_sample = collect_voxel_sample(
+                model,
+                val_loader,
+                max_voxels=resolved_val_max,
+                strategy=resolved_strategy,
+                seed=val_seed,
+                device=inference_device,
+                input_type=candidate.input_type,
+                ignore_index=candidate.ignore_index,
+            )
+            candidate.fit(
+                sample.predictions,
+                sample.targets,
+                val_predictions=val_sample.predictions,
+                val_targets=val_sample.targets,
+            )
+        else:
+            candidate.fit(sample.predictions, sample.targets)
+        self._commit_candidate(candidate)
+        return self
+
+    def _commit_candidate(self, candidate: Calibrator) -> None:
+        """Copy fitted state (including subclass ``__slots__``) onto ``self``."""
+        if hasattr(self, "__dict__") and hasattr(candidate, "__dict__"):
+            self.__dict__.update(candidate.__dict__)
+        for cls in type(self).__mro__:
+            slots = cls.__dict__.get("__slots__", ())
+            if isinstance(slots, str):
+                slots = (slots,)
+            for name in slots:
+                if name in {"__dict__", "__weakref__"}:
+                    continue
+                if hasattr(candidate, name):
+                    setattr(self, name, getattr(candidate, name))
 
     def transform(self, predictions: Any, mask: Any | None = None) -> torch.Tensor:
         """Apply calibration and return probabilities of the input shape.
@@ -416,6 +551,10 @@ class Calibrator(ABC):
             )
         validate_targets(preds, tgts, msk, num_classes=num_classes, ignore_index=self.ignore_index)
         z_val, y_val = flatten_valid(self._to_canonical(preds), tgts, msk, self.ignore_index)
+        if z_val.is_inference():
+            z_val = z_val.clone()
+        if y_val.is_inference():
+            y_val = y_val.clone()
         if z_val.shape[0] == 0:
             raise ValueError("no valid validation voxels (all masked out or equal ignore_index)")
         return z_val, y_val

@@ -38,15 +38,22 @@ from .calibrators import (
 from .diagnostics import BoundaryStats, ClassStats, FailureStats, ReliabilityReport, diagnose
 from .metrics import (
     ReliabilityCurve,
+    SegmentationAudit,
     average_calibration_error,
+    ba_ece,
+    boundary_aware_ece,
+    boundary_mask,
     brier_score,
     expected_calibration_error,
     negative_log_likelihood,
     reliability_curve,
+    segmentation_audit,
     unweighted_calibration_error,
 )
 from .persistence import load_calibrator, save_calibrator
 from .registry import get_calibrator_class, registered_ids
+from .sampling import VoxelSample, collect_voxel_sample
+from .selection import ComparisonResult, ComparisonRow, compare_calibrators
 from .utils import mean_human_response, two_channel_from_binary
 
 try:
@@ -97,6 +104,17 @@ __all__ = [
     "brier_score",
     "reliability_curve",
     "ReliabilityCurve",
+    "boundary_mask",
+    "boundary_aware_ece",
+    "ba_ece",
+    "segmentation_audit",
+    "SegmentationAudit",
+    # sampling & selection
+    "collect_voxel_sample",
+    "VoxelSample",
+    "compare_calibrators",
+    "ComparisonResult",
+    "ComparisonRow",
     # diagnostics
     "diagnose",
     "ReliabilityReport",

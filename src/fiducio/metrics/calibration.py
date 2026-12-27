@@ -9,10 +9,13 @@ labels. They return Python floats (or, for
 
 from __future__ import annotations
 
+import math
 import operator
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import torch
 
 from ..utils import (
@@ -67,20 +70,65 @@ def _true_class_probs(p: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     return p.gather(1, y.unsqueeze(1)).squeeze(1)
 
 
-def negative_log_likelihood(
-    probs: Any,
-    targets: Any,
-    mask: Any | None = None,
-    ignore_index: int = -100,
-) -> float:
-    """Mean negative log-likelihood (cross-entropy) over valid voxels.
+def _validate_reduction(reduction: str) -> str:
+    if not isinstance(reduction, str) or reduction not in {"voxel", "case"}:
+        raise ValueError(f"reduction must be 'voxel' or 'case', got {reduction!r}")
+    return reduction
 
-    Zero probabilities are floored at ``1e-12`` by :func:`fiducio.utils.safe_log`,
-    capping the NLL at ~27.63 instead of ``inf``.
-    """
-    p, y, valid = _voxels(probs, targets, mask, ignore_index)
+
+def _validate_n_bins(n_bins: Any) -> int:
+    try:  # operator.index accepts numpy integers
+        value = -1 if isinstance(n_bins, (bool, np.bool_)) else operator.index(n_bins)
+    except TypeError:
+        value = -1
+    if value < 1:
+        raise ValueError("n_bins must be an integer >= 1")
+    return value
+
+
+def _validate_class_index(class_index: Any, num_classes: int) -> int | None:
+    if class_index is None:
+        return None
+    try:
+        value = -1 if isinstance(class_index, (bool, np.bool_)) else operator.index(class_index)
+    except TypeError:
+        value = -1
+    if not 0 <= value < num_classes:
+        raise ValueError(f"class_index must be an integer in [0, {num_classes - 1}]")
+    return value
+
+
+def _case_mean(
+    p: torch.Tensor,
+    y: torch.Tensor,
+    valid: torch.Tensor | None,
+    fn: Callable[[torch.Tensor, torch.Tensor, torch.Tensor | None], float],
+) -> float:
+    if p.ndim < 3:
+        raise ValueError(
+            "reduction='case' requires spatial inputs with shape (B, C, *spatial); "
+            f"got a {p.ndim}-D tensor with shape {tuple(p.shape)}"
+        )
+    values: list[float] = []
+    for b in range(p.shape[0]):
+        v_b = None if valid is None else valid[b : b + 1]
+        if v_b is not None and not bool(v_b.any()):
+            continue
+        val = fn(p[b : b + 1], y[b : b + 1], v_b)
+        if not math.isnan(val):
+            values.append(val)
+    if not values:
+        return float("nan")
+    return float(math.fsum(values) / len(values))
+
+
+def _nll_validated(p: torch.Tensor, y: torch.Tensor, valid: torch.Tensor | None) -> float:
+    if valid is not None and not bool(valid.any()):
+        return float("nan")
     if y.shape == p.shape:
         loss = torch.zeros_like(_select(p[:, 0], valid), dtype=torch.float64)
+        if loss.numel() == 0:
+            return float("nan")
         for c in range(p.shape[1]):
             loss -= _select(y[:, c], valid).double() * safe_log(_select(p[:, c], valid).double())
         return float(loss.mean().item())
@@ -90,28 +138,65 @@ def negative_log_likelihood(
     return float((-safe_log(true_p)).mean().item())
 
 
+def _brier_validated(p: torch.Tensor, y: torch.Tensor, valid: torch.Tensor | None) -> float:
+    if valid is not None and not bool(valid.any()):
+        return float("nan")
+    # Direct residuals avoid cancellation near perfect predictions, one channel at a time.
+    squared = torch.zeros_like(_select(p[:, 0], valid), dtype=torch.float64)
+    if squared.numel() == 0:
+        return float("nan")
+    for c in range(p.shape[1]):
+        target = y[:, c] if y.shape == p.shape else y == c
+        residual = _select(p[:, c], valid).double() - _select(target, valid).double()
+        squared += residual.square()
+    return float(squared.mean().item())
+
+
+def negative_log_likelihood(
+    probs: Any,
+    targets: Any,
+    mask: Any | None = None,
+    ignore_index: int = -100,
+    *,
+    reduction: str = "voxel",
+) -> float:
+    """Mean negative log-likelihood (cross-entropy) over valid voxels.
+
+    Zero probabilities are floored at ``1e-12`` by :func:`fiducio.utils.safe_log`,
+    capping the NLL at ~27.63 instead of ``inf``.
+
+    Pass ``reduction="case"`` on spatial inputs ``(B, C, *spatial)`` to compute
+    the arithmetic mean over cases (batch items) with at least one valid voxel.
+    """
+    red = _validate_reduction(reduction)
+    p, y, valid = _voxels(probs, targets, mask, ignore_index)
+    if red == "case":
+        return _case_mean(p, y, valid, _nll_validated)
+    return _nll_validated(p, y, valid)
+
+
 def brier_score(
     probs: Any,
     targets: Any,
     mask: Any | None = None,
     ignore_index: int = -100,
+    *,
+    reduction: str = "voxel",
 ) -> float:
     """Mean sum of squared class residuals against labels or soft distributions.
 
     Against an MHR, this differs from the mean per-rater Brier by the rater
     disagreement term. Binary two-channel Brier is twice positive-channel MSE.
     Residuals accumulate in float64 to retain errors near perfect predictions.
+
+    Pass ``reduction="case"`` on spatial inputs ``(B, C, *spatial)`` to compute
+    the arithmetic mean over cases (batch items) with at least one valid voxel.
     """
+    red = _validate_reduction(reduction)
     p, y, valid = _voxels(probs, targets, mask, ignore_index)
-    if valid is not None and not bool(valid.any()):
-        return float("nan")
-    # Direct residuals avoid cancellation near perfect predictions, one channel at a time.
-    squared = torch.zeros_like(_select(p[:, 0], valid), dtype=torch.float64)
-    for c in range(p.shape[1]):
-        target = y[:, c] if y.shape == p.shape else y == c
-        residual = _select(p[:, c], valid).double() - _select(target, valid).double()
-        squared += residual.square()
-    return float(squared.mean().item())
+    if red == "case":
+        return _case_mean(p, y, valid, _brier_validated)
+    return _brier_validated(p, y, valid)
 
 
 @dataclass
@@ -165,20 +250,9 @@ def reliability_curve(
     for drawing reliability diagrams (see
     :func:`fiducio.plots.reliability_diagram`).
     """
-    try:  # operator.index accepts numpy integers
-        n_bins = -1 if isinstance(n_bins, bool) else operator.index(n_bins)
-    except TypeError:
-        n_bins = -1
-    if n_bins < 1:
-        raise ValueError("n_bins must be an integer >= 1")
+    n_bins = _validate_n_bins(n_bins)
     p, y, valid = _voxels(probs, targets, mask, ignore_index)
-    if class_index is not None:
-        try:
-            class_index = -1 if isinstance(class_index, bool) else operator.index(class_index)
-        except TypeError:
-            class_index = -1
-        if not 0 <= class_index < p.shape[1]:
-            raise ValueError(f"class_index must be an integer in [0, {p.shape[1] - 1}]")
+    class_index = _validate_class_index(class_index, p.shape[1])
     return _binned_curve(p, y, valid, n_bins, class_index)
 
 
@@ -239,6 +313,7 @@ def expected_calibration_error(
     n_bins: int = 15,
     *,
     class_index: int | None = None,
+    reduction: str = "voxel",
 ) -> float:
     """Top-1 expected calibration error (ECE) with uniform binning.
 
@@ -252,12 +327,16 @@ def expected_calibration_error(
 
     ``n_bins`` defaults to 15. The paper reports ECE with ``n_bins=50`` (ACE with
     ``n_bins=15``) and averages metrics per image before pooling; pass
-    ``n_bins=50`` and compute per case to follow that convention. Boundary-aware
-    ECE is not included.
+    ``n_bins=50, reduction="case"`` to follow that convention. See
+    :func:`fiducio.metrics.boundary_aware_ece` for boundary-aware ECE.
     """
-    return reliability_curve(
-        probs, targets, mask, ignore_index, n_bins, class_index=class_index
-    ).ece
+    red = _validate_reduction(reduction)
+    n_bins = _validate_n_bins(n_bins)
+    p, y, valid = _voxels(probs, targets, mask, ignore_index)
+    ci = _validate_class_index(class_index, p.shape[1])
+    if red == "case":
+        return _case_mean(p, y, valid, lambda pb, yb, vb: _binned_curve(pb, yb, vb, n_bins, ci).ece)
+    return _binned_curve(p, y, valid, n_bins, ci).ece
 
 
 def unweighted_calibration_error(
@@ -268,6 +347,7 @@ def unweighted_calibration_error(
     n_bins: int = 15,
     *,
     class_index: int | None = None,
+    reduction: str = "voxel",
 ) -> float:
     """Top-1 unweighted calibration error (ACE) with uniform binning.
 
@@ -281,12 +361,18 @@ def unweighted_calibration_error(
     but weights each non-empty bin equally instead of by its share of voxels; a
     confidence region visited by only a handful of voxels therefore counts as
     much as a densely populated one. ``n_bins=15`` matches the paper's ACE; the
-    paper computes ACE on the pooled test voxels rather than per image. Kept as
-    ``average_calibration_error`` for backwards compatibility.
+    paper computes ACE on the pooled test voxels rather than per image. Pass
+    ``reduction="case"`` on spatial inputs ``(B, C, *spatial)`` to average per
+    case instead. Kept as ``average_calibration_error`` for backwards
+    compatibility.
     """
-    return reliability_curve(
-        probs, targets, mask, ignore_index, n_bins, class_index=class_index
-    ).ace
+    red = _validate_reduction(reduction)
+    n_bins = _validate_n_bins(n_bins)
+    p, y, valid = _voxels(probs, targets, mask, ignore_index)
+    ci = _validate_class_index(class_index, p.shape[1])
+    if red == "case":
+        return _case_mean(p, y, valid, lambda pb, yb, vb: _binned_curve(pb, yb, vb, n_bins, ci).ace)
+    return _binned_curve(p, y, valid, n_bins, ci).ace
 
 
 average_calibration_error = unweighted_calibration_error

@@ -2,8 +2,12 @@
 
 [![Tests](https://github.com/fiducio-ai/Fiducio/actions/workflows/tests.yml/badge.svg)](https://github.com/fiducio-ai/Fiducio/actions/workflows/tests.yml)
 [![Docs](https://github.com/fiducio-ai/Fiducio/actions/workflows/docs.yml/badge.svg)](https://fiducio-ai.github.io/Fiducio/)
+[![PyPI version](https://img.shields.io/pypi/v/fiducio)](https://pypi.org/project/fiducio/)
+[![PyPI downloads](https://img.shields.io/pypi/dm/fiducio)](https://pypi.org/project/fiducio/)
 [![Python](https://img.shields.io/badge/python-3.10%E2%80%933.14-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](https://github.com/fiducio-ai/Fiducio/blob/main/LICENSE)
+[![Paper](https://img.shields.io/badge/TMLR-2026-b31b1b)](https://openreview.net/forum?id=xwNoSNxgxV)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/fiducio-ai/Fiducio/blob/main/notebooks/quickstart_segformer_colab.ipynb)
 
 **Fiducio** is a model-agnostic Python library of **post-hoc calibrators for 2D
 and 3D semantic segmentation**. It fits a probability transform on the logits or
@@ -62,6 +66,17 @@ for the pinned uv version, documentation and build commands.
 
 ## Quick start
 
+Audit any PyTorch segmenter on a held-out labelled `DataLoader` before fitting:
+
+```python
+import fiducio
+
+report = fiducio.diagnose(model, val_loader)  # model returns (B, C, *spatial) logits
+print(report)  # class balance, calibration with image-bootstrap intervals, failures
+```
+
+Then fit a calibrator from a held-out, labelled calibration set:
+
 ```python
 import torch
 from fiducio import TemperatureScaling, load_calibrator
@@ -85,11 +100,37 @@ The random tensors demonstrate the API. Measure calibration on separate test
 cases; see the [Quickstart](https://fiducio-ai.github.io/Fiducio/quickstart/).
 
 Every calibrator exposes the same API:
-`fit(predictions, targets, mask=None)`, `transform`, `predict_proba`,
-`fit_transform`, `save`, and the top-level `load_calibrator`. `transform`
-returns probabilities; `decision_function` returns calibrated logits.
-The calibrator `device` defaults to CPU; pass `device="cuda"` for a GPU.
-See [Concepts](https://fiducio-ai.github.io/Fiducio/concepts/).
+`fit(predictions, targets, mask=None)`, `fit_loader(model, loader, ...)`,
+`transform`, `predict_proba`, `fit_transform`, `save`, and the top-level
+`load_calibrator`. `transform` returns probabilities; `decision_function`
+returns calibrated logits. `device=None` (the default) selects CPU; pass
+`device="cuda"` for a GPU. See
+[Concepts](https://fiducio-ai.github.io/Fiducio/concepts/).
+
+## Why Fiducio?
+
+Feature comparison with the libraries evaluated on the
+[Benchmark](https://fiducio-ai.github.io/Fiducio/benchmark/) page (synthetic
+voxels):
+
+| | Fiducio | netcal | torch-uncertainty | dirichletcal |
+|---|:-:|:-:|:-:|:-:|
+| Native `(B, C, *spatial)` input, 2D and 3D | yes | no (flatten to `(N, C)`) | temperature only (other scalers need `(N, C)`) | no (flatten to `(N, C)`) |
+| `mask` and `ignore_index` | yes | no (index before `fit`) | no mask (`-100` ignored by the loss) | no (index before `fit`) |
+| Logits as input | yes | no, probabilities only | yes | no, probabilities only |
+| Save and reload a fitted calibrator | yes | yes (`save_model`) | manual (`state_dict` + `set_model`) | not evaluated |
+| Per-class bias in vector scaling | yes | n/a | no | n/a |
+| Class-conditional calibrators (CDC, CMSap, CMSop) | yes | none among the methods tested | none among the methods tested | none among the methods tested |
+| Multi-rater MHR targets | yes | not evaluated | not evaluated | not evaluated |
+| Streaming 3D `fit_loader` / `collect_voxel_sample` | yes | not evaluated | not evaluated | not evaluated |
+| Boundary-aware ECE (`ba_ece`) and DSC/flip-rate audit | yes | not evaluated | not evaluated | not evaluated |
+
+"not evaluated" means the capability was not tested for the benchmark page,
+not that the library lacks it; "n/a" means no vector-scaling method was tested
+for that library. Benchmark timings and memory were measured on Fiducio 0.4.0
+with Adam temperature scaling, so rerun `benchmarks/` for current numbers; see
+the [Benchmark](https://fiducio-ai.github.io/Fiducio/benchmark/) for the
+protocol, versions and caveats.
 
 ## Accepted tensor shapes
 
@@ -131,9 +172,13 @@ once it collapses towards the uniform component.
 Translation-invariant means the output is unchanged when the same constant is
 added to every input logit of a voxel. Every calibrator exposes
 `decision_function` (calibrated logits, or log-probabilities for isotonic
-calibration). The nine parametric methods have a configurable `optimizer`
-(`"adam"` default, or `"lbfgs"`); isotonic fitting uses weighted PAVA instead.
-The paper method mapping is in [Calibrators](https://fiducio-ai.github.io/Fiducio/calibrators/#paper-method-mapping).
+calibration). The nine parametric methods have a configurable `optimizer` (`"adam"` or
+`"lbfgs"`): eight default to `"adam"`, while `TemperatureScaling()` defaults to
+`optimizer="lbfgs"` when early stopping is unset, and to `"adam"` when
+`patience`/`lr_patience` is passed without an explicit `optimizer`. Isotonic
+fitting uses weighted PAVA instead.
+The paper method mapping is in [Calibrators](https://fiducio-ai.github.io/Fiducio/calibrators/#paper-method-mapping);
+LTS is not included in this release.
 
 ### Early stopping
 
@@ -160,15 +205,34 @@ schedules, clipping and hyperparameter search are not part of the library (see
 the [implementation guide](https://github.com/fiducio-ai/Fiducio/blob/main/reproducibility/README.md)).
 Details are in [Concepts](https://fiducio-ai.github.io/Fiducio/concepts/#early-stopping).
 
+### Large 3D volumes
+
+For large 3D datasets (for example nnU-Net or MONAI pipelines),
+`Calibrator.fit_loader(model, loader, ...)` streams `(model, DataLoader)` batches
+and fits on a bounded voxel sample instead of materialising every voxel;
+`collect_voxel_sample` exposes the sampled voxels for reuse. The sample is
+subsampled, not the full voxel population, so choose and record the sampling
+policy. See the
+[nnU-Net v2 guide](https://fiducio-ai.github.io/Fiducio/guides/nnunet/) and
+[MONAI guide](https://fiducio-ai.github.io/Fiducio/guides/monai/).
+
 ## Metrics and diagnostics
 
 Calibration metrics are included: `negative_log_likelihood`,
-`expected_calibration_error` (ECE, population-weighted),
+`expected_calibration_error` (ECE, population-weighted over voxels),
 `unweighted_calibration_error` (ACE, unweighted over the same bins),
-`brier_score`, `reliability_curve`, plus an optional reliability-diagram plot
+`brier_score`, `reliability_curve`, `boundary_aware_ece` (alias `ba_ece`,
+default `n_bins=15`) for boundary calibration (`boundary_mask` selects the
+boundary voxels), plus an optional reliability-diagram plot
 (`fiducio.plots.reliability_diagram`, needs `fiducio[plots]`).
+`expected_calibration_error`,
+`unweighted_calibration_error`, `negative_log_likelihood` and `brier_score`
+default to `reduction="voxel"`; pass `reduction="case"` to aggregate per case
+instead of pooling voxels. `compare_calibrators` evaluates candidate calibrators
+on shared splits and returns a `ComparisonResult` of `ComparisonRow`s.
 
-Before calibrating, `fiducio.diagnose(logits, labels)` returns a
+Before calibrating, `fiducio.diagnose(logits, labels)` — or
+`fiducio.diagnose(model, loader)` for a streamed `DataLoader` — returns a
 `ReliabilityReport` describing the model on the calibration set: class balance,
 global calibration with bootstrap intervals over images, per-class calibration,
 and images or classes where the Dice is close to zero. It does not print by
@@ -176,9 +240,10 @@ itself; call `print(fiducio.diagnose(...))` to read it
 ([guide](https://github.com/fiducio-ai/Fiducio/blob/main/docs/diagnostics.md)).
 Its intervals are not the paper's hierarchical-bootstrap tests.
 
-BA-ECE (boundary-aware ECE), per-case metric aggregation, the DSC/flip-rate
-audit and the paper's paired hierarchical-bootstrap tests are not included; the
-shipped metrics are top-1 pooled point estimates.
+After calibrating, `segmentation_audit` returns a `SegmentationAudit` with the
+DSC delta and argmax flip rate against the uncalibrated model; preserving
+calibrators should show zero change up to floating-point ties. The paper's
+paired hierarchical-bootstrap tests are not included.
 `unweighted_calibration_error` is the unweighted mean over non-empty uniform
 bins, so each non-empty bin weighs the same (not the adaptive ACE of other work);
 it is also available under the backwards-compatible alias
@@ -203,9 +268,9 @@ calibrated = cal.transform(test_probabilities)
 
 The isotonic map is binary, with at most 250 bins and weighted PAVA. It may
 change a segmentation at threshold 0.5. Its tie handling and interpolation are
-Fiducio conventions; exact TwinTrack reproduction is not claimed. All fits
-remain in memory. See the
-[multi-rater guide](https://fiducio-ai.github.io/Fiducio/multi_rater/).
+Fiducio conventions; exact TwinTrack reproduction is not claimed. Fits keep
+their selected voxels in memory; see `fit_loader` above for large 3D data. See
+the [multi-rater guide](https://fiducio-ai.github.io/Fiducio/multi_rater/).
 
 ## Documentation
 
@@ -220,6 +285,9 @@ Full guide and API reference: **https://fiducio-ai.github.io/Fiducio/**
 - [Benchmark](https://fiducio-ai.github.io/Fiducio/benchmark/)
 - [Examples](https://fiducio-ai.github.io/Fiducio/examples/)
 - [Tutorial (Oxford Pets)](https://fiducio-ai.github.io/Fiducio/tutorial/)
+- [nnU-Net v2 guide](https://fiducio-ai.github.io/Fiducio/guides/nnunet/)
+- [MONAI guide](https://fiducio-ai.github.io/Fiducio/guides/monai/)
+- [SegFormer Colab quickstart](https://colab.research.google.com/github/fiducio-ai/Fiducio/blob/main/notebooks/quickstart_segformer_colab.ipynb)
 - [Plotting](https://fiducio-ai.github.io/Fiducio/plots/)
 
 The [paper project page](https://fiducio-ai.github.io/Fiducio/paper/) presents
@@ -233,8 +301,8 @@ remaining steps needed to reproduce the paper's experiments.
 The paper compares these calibrators on real segmentation benchmarks. The
 reliability diagrams below show uncalibrated ensemble pooling against the best
 calibrator per dataset; the protocol, datasets and metrics are in the paper.
-This repository ships the calibrators, not the fitted models or the paper's
-experiment pipelines, so it does not regenerate these figures.
+This repository ships the calibrators, not the fitted models, checkpoints or the
+paper's exact experiment pipelines, so it does not regenerate these figures.
 
 ![Reliability diagrams from the paper on three datasets](https://raw.githubusercontent.com/fiducio-ai/Fiducio/main/docs/assets/paper_reliability.png)
 

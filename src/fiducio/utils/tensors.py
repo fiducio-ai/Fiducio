@@ -398,7 +398,8 @@ def flatten_valid(
         # Keep exact one-hot targets on the hard-label kernel for reproducible fits.
         if bool(((soft == 0) | (soft == 1)).all()) and bool((soft.sum(1) == 1).all()):
             return flat, soft.argmax(1)
-        return flat, soft.to(dtype=z.dtype)
+        target_dtype = soft.dtype if z.dtype in (torch.float16, torch.bfloat16) else z.dtype
+        return flat, soft.to(dtype=target_dtype)
     targets_flat = targets.reshape(-1)
     valid = _valid_label_positions(
         targets_flat, None if mask is None else mask.reshape(-1), ignore_index

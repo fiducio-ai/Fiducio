@@ -14,7 +14,7 @@ import math
 import numbers
 import operator
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -23,7 +23,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import metrics as _metrics
 from .base import Calibrator, DeviceLike
 from .calibrators import (
     ArgmaxPreservingMatrixScaling,
@@ -34,6 +33,7 @@ from .calibrators import (
     TranslationInvariantMatrixScaling,
     VectorScaling,
 )
+from .metrics import boundary_aware_ece
 from .metrics.calibration import brier_score, negative_log_likelihood, reliability_curve
 from .utils import resolve_device, to_tensor, validate_predictions, validate_targets
 from .utils.tensors import prepare_targets, validation_positions
@@ -696,13 +696,12 @@ def _compute_ba_ece(
     ignore_index: int,
     n_bins: int,
 ) -> float:
-    """Compute boundary-aware ECE when available and spatial axes are present."""
-    if probs.ndim < 3:
+    """Compute boundary-aware ECE for 2D/3D spatial inputs, else NaN."""
+    if probs.ndim not in (4, 5):
         return float("nan")
-    fn: Callable[..., float] | None = getattr(_metrics, "boundary_aware_ece", None)
-    if fn is None:
-        return float("nan")
-    return float(fn(probs, targets, mask=mask, ignore_index=ignore_index, n_bins=n_bins))
+    return float(
+        boundary_aware_ece(probs, targets, mask=mask, ignore_index=ignore_index, n_bins=n_bins)
+    )
 
 
 def _pooled_dice(

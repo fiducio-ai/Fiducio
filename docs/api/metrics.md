@@ -27,16 +27,30 @@ the probabilities. `mask` selects valid voxels for either target kind;
 Boundary-aware calibration and before/after segmentation auditing for 2D
 `(B, C, H, W)` and 3D `(B, C, D, H, W)` predictions.
 
-::: fiducio.metrics.boundary_mask
+::: fiducio.boundary_mask
 
-::: fiducio.metrics.boundary_aware_ece
+::: fiducio.boundary_aware_ece
 
 !!! note "Alias"
     `ba_ece` is an alias of `boundary_aware_ece` — the same function.
 
-::: fiducio.metrics.segmentation_audit
+::: fiducio.segmentation_audit
 
-::: fiducio.metrics.SegmentationAudit
+::: fiducio.SegmentationAudit
+
+## Calibrator selection
+
+::: fiducio.compare_calibrators
+
+::: fiducio.ComparisonResult
+
+::: fiducio.ComparisonRow
+
+## Streaming sampling
+
+::: fiducio.collect_voxel_sample
+
+::: fiducio.VoxelSample
 
 ## Diagnostics
 

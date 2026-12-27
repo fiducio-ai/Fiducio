@@ -462,38 +462,40 @@ def test_rank_by_metrics(rank_by):
 
 
 def test_rank_by_ba_ece_all_nan_raises_and_when_available_ranks(monkeypatch):
-    import fiducio.metrics as metrics_mod
+    import fiducio.selection as selection_mod
+    from fiducio.metrics import boundary_aware_ece
 
     cal_logits, cal_labels = synthetic_logits((2, 3, 6, 6), seed=110)
     val_logits, val_labels = synthetic_logits((2, 3, 6, 6), seed=111)
     suite = {"TS": TemperatureScaling(device="cpu"), "VS": VectorScaling(max_iter=20, device="cpu")}
 
-    # Without boundary_aware_ece (or on flat inputs), rank_by="ba_ece" raises ValueError.
-    monkeypatch.delattr(metrics_mod, "boundary_aware_ece", raising=False)
-    with pytest.raises(ValueError, match="all candidate values are NaN"):
-        compare_calibrators(
-            cal_logits,
-            cal_labels,
-            val_predictions=val_logits,
-            val_targets=val_labels,
-            calibrators=suite,
-            rank_by="ba_ece",
-        )
+    # On 2D spatial inputs, real boundary_aware_ece is computed and used for ranking.
+    res_real = compare_calibrators(
+        cal_logits,
+        cal_labels,
+        val_predictions=val_logits,
+        val_targets=val_labels,
+        calibrators=suite,
+        rank_by="ba_ece",
+    )
+    assert math.isfinite(res_real.uncalibrated.ba_ece)
+    expected_uncal = boundary_aware_ece(torch.softmax(val_logits, dim=1), val_labels)
+    assert math.isclose(res_real.uncalibrated.ba_ece, expected_uncal, rel_tol=1e-6, abs_tol=1e-6)
+    assert all(math.isfinite(r.ba_ece) for r in res_real.rows)
+    assert [r.ba_ece for r in res_real.rows] == sorted(r.ba_ece for r in res_real.rows)
 
-    # When boundary_aware_ece is available, spatial inputs compute and rank by ba_ece.
+    # Also verify NaN sorts after finite values when one candidate returns NaN.
     calls = {"n": 0}
 
     def fake_ba_ece(probs, targets, *, mask=None, ignore_index=-100, n_bins=15):
         calls["n"] += 1
-        # Return finite for uncalibrated (call 1) and VS (call 3), NaN for TS (call 2)
-        # to also test that NaN sorts after finite values.
         if calls["n"] == 2:
             return float("nan")
         return expected_calibration_error(
             probs, targets, mask=mask, ignore_index=ignore_index, n_bins=n_bins
         )
 
-    monkeypatch.setattr(metrics_mod, "boundary_aware_ece", fake_ba_ece, raising=False)
+    monkeypatch.setattr(selection_mod, "boundary_aware_ece", fake_ba_ece)
     res = compare_calibrators(
         cal_logits,
         cal_labels,
@@ -506,7 +508,7 @@ def test_rank_by_ba_ece_all_nan_raises_and_when_available_ranks(monkeypatch):
     assert math.isfinite(res.rows[0].ba_ece)
     assert math.isnan(res.rows[1].ba_ece)
 
-    # Even with boundary_aware_ece present, flat (N, C) inputs return NaN -> ValueError.
+    # Flat (N, C) inputs have no spatial boundary -> NaN -> ValueError.
     flat_cal, flat_cal_y = synthetic_logits((64, 3), seed=112)
     flat_val, flat_val_y = synthetic_logits((64, 3), seed=113)
     with pytest.raises(ValueError, match="all candidate values are NaN"):
@@ -599,7 +601,6 @@ def test_summary_str_and_to_dict_json_roundtrip():
     assert f"* {res.best_name}" in text
     for col in ("NLL", "ECE", "BA-ECE", "Brier", "Dice", "ΔDice", "Flip %", "Fit (s)"):
         assert col in text
-    assert "n/a" in text  # ba_ece is NaN
 
     payload = res.to_dict()
     encoded = json.dumps(payload, allow_nan=False)
@@ -607,10 +608,25 @@ def test_summary_str_and_to_dict_json_roundtrip():
     assert decoded["best_name"] == res.best_name
     assert decoded["rank_by"] == "nll"
     assert decoded["uncalibrated"]["name"] == "uncalibrated"
-    assert decoded["uncalibrated"]["ba_ece"] is None
+    assert isinstance(decoded["uncalibrated"]["ba_ece"], float)
     assert len(decoded["rows"]) == 2
-    assert all("ba_ece" in r and r["ba_ece"] is None for r in decoded["rows"])
+    assert all(isinstance(r["ba_ece"], float) for r in decoded["rows"])
     assert isinstance(decoded["rows"][0]["preserves_argmax"], bool)
+
+    # Flat (N, C) inputs render NaN ba_ece as "n/a" in summary and None in to_dict().
+    flat_cal, flat_cal_y = synthetic_logits((64, 3), seed=132, scale=3.0)
+    flat_val, flat_val_y = synthetic_logits((64, 3), seed=133, scale=3.0)
+    flat_res = compare_calibrators(
+        flat_cal,
+        flat_cal_y,
+        val_predictions=flat_val,
+        val_targets=flat_val_y,
+        calibrators={"TS": TemperatureScaling(device="cpu")},
+    )
+    assert "n/a" in flat_res.summary()
+    flat_payload = json.loads(json.dumps(flat_res.to_dict(), allow_nan=False))
+    assert flat_payload["uncalibrated"]["ba_ece"] is None
+    assert flat_payload["rows"][0]["ba_ece"] is None
 
 
 def test_plot_variants_and_errors():
@@ -634,8 +650,21 @@ def test_plot_variants_and_errors():
     assert len(fig.axes) == 2
     plt.close(fig)
 
-    # Plot including NaN metric (ba_ece).
-    fig_nan = res.plot(metrics=("nll", "ba_ece"))
+    # Plot including ba_ece on spatial inputs, and NaN ba_ece on flat inputs.
+    fig_ba = res.plot(metrics=("nll", "ba_ece"))
+    assert len(fig_ba.axes) == 2
+    plt.close(fig_ba)
+
+    flat_cal, flat_cal_y = synthetic_logits((64, 3), seed=142, scale=3.0)
+    flat_val, flat_val_y = synthetic_logits((64, 3), seed=143, scale=3.0)
+    flat_res = compare_calibrators(
+        flat_cal,
+        flat_cal_y,
+        val_predictions=flat_val,
+        val_targets=flat_val_y,
+        calibrators={"TS": TemperatureScaling(device="cpu")},
+    )
+    fig_nan = flat_res.plot(metrics=("nll", "ba_ece"))
     assert len(fig_nan.axes) == 2
     plt.close(fig_nan)
 

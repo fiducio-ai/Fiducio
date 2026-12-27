@@ -76,9 +76,7 @@ def load_probabilities(path):
             raise KeyError(f"{path}: expected a 'probabilities' array, got {list(npz.files)}")
         probabilities = np.asarray(npz["probabilities"], dtype=np.float32)
     if probabilities.ndim not in (3, 4):
-        raise ValueError(
-            f"{path}: expected (C, H, W) or (C, D, H, W), got {probabilities.shape}"
-        )
+        raise ValueError(f"{path}: expected (C, H, W) or (C, D, H, W), got {probabilities.shape}")
     return torch.from_numpy(probabilities)  # (C, D, H, W) or (C, H, W)
 ```
 

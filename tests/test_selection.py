@@ -806,3 +806,89 @@ def test_integer_predictions_cast_to_float_and_comparison_row_fields():
     assert row.preserves_argmax is True
     assert row.preserves_order is True
     assert math.isfinite(row.nll)
+
+
+def test_half_precision_probs_and_ignore_index_validation():
+    g = torch.Generator().manual_seed(150)
+    for dtype in (torch.bfloat16, torch.float16):
+        probs = torch.softmax(torch.randn(3, 5, 8, 8, generator=g), dim=1).to(dtype)
+        labels = torch.randint(0, 5, (3, 8, 8), generator=g)
+        mask = torch.ones((3, 8, 8), dtype=torch.bool)
+        mask[:, 0, 0] = False
+        probs[:, :, 0, 0] = float("nan")
+        res = compare_calibrators(
+            probs,
+            labels,
+            val_predictions=probs,
+            val_targets=labels,
+            cal_mask=mask,
+            val_mask=mask,
+            calibrators={"TS": TemperatureScaling(input_type="probs", device="cpu")},
+            input_type="probs",
+        )
+        assert math.isfinite(res.uncalibrated.nll)
+        assert math.isfinite(res.rows[0].nll)
+
+    cal_z, cal_y = synthetic_logits((2, 3, 6, 6), seed=151)
+    val_z, val_y = synthetic_logits((2, 3, 6, 6), seed=152)
+    cal_y[:, 0, 0] = 255
+    val_y[:, 0, 0] = 255
+    with pytest.raises(ValueError, match="ignore_index"):
+        compare_calibrators(
+            cal_z,
+            cal_y,
+            val_predictions=val_z,
+            val_targets=val_y,
+            calibrators={"TS": TemperatureScaling(device="cpu")},
+            ignore_index=255,
+        )
+    # Matching ignore_index=255 works cleanly.
+    res_255 = compare_calibrators(
+        cal_z,
+        cal_y,
+        val_predictions=val_z,
+        val_targets=val_y,
+        calibrators={"TS": TemperatureScaling(ignore_index=255, device="cpu")},
+        ignore_index=255,
+    )
+    assert math.isfinite(res_255.rows[0].nll)
+
+
+def test_rank_by_ba_ece_fails_fast_before_fitting():
+    cal_z, cal_y = synthetic_logits((32, 3), seed=160)
+    val_z, val_y = synthetic_logits((32, 3), seed=161)
+
+    class ExplodingCalibrator(TemperatureScaling):
+        def fit(self, *args, **kwargs):
+            raise AssertionError("fit should not be called when uncalibrated ba_ece is NaN")
+
+    with pytest.raises(ValueError, match="all candidate values are NaN"):
+        compare_calibrators(
+            cal_z,
+            cal_y,
+            val_predictions=val_z,
+            val_targets=val_y,
+            calibrators={"TS": ExplodingCalibrator(device="cpu")},
+            rank_by="ba_ece",
+        )
+
+
+def test_grouped_plot_annotates_nan_bars():
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    flat_cal, flat_cal_y = synthetic_logits((64, 3), seed=170, scale=3.0)
+    flat_val, flat_val_y = synthetic_logits((64, 3), seed=171, scale=3.0)
+    flat_res = compare_calibrators(
+        flat_cal,
+        flat_cal_y,
+        val_predictions=flat_val,
+        val_targets=flat_val_y,
+        calibrators={"TS": TemperatureScaling(device="cpu")},
+    )
+    fig, ax = plt.subplots()
+    flat_res.plot(ax=ax, metrics=("nll", "ba_ece"))
+    texts = [t.get_text().strip() for t in ax.texts]
+    assert "n/a" in texts
+    plt.close(fig)

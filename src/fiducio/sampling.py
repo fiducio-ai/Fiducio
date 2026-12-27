@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import numbers
 import operator
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -107,7 +108,11 @@ def _validate_sampling_args(
 def _validate_model_and_loader(model: Any, loader: Any, loader_name: str = "loader") -> None:
     if not callable(model):
         raise TypeError(f"model must be callable, got {type(model)!r}")
-    if loader is None or isinstance(loader, (torch.Tensor, np.ndarray, str, bytes)):
+    if (
+        loader is None
+        or isinstance(loader, (torch.Tensor, np.ndarray, str, bytes))
+        or not (isinstance(loader, Iterable) or hasattr(loader, "__getitem__"))
+    ):
         raise ValueError(f"{loader_name} must be an iterable of batches")
 
 
@@ -167,15 +172,26 @@ def _select_rows_cpu(
     batch_y: torch.Tensor,
     indices: torch.Tensor | None,
     tgt_dtype: torch.dtype,
+    *,
+    renormalize_preds: bool = False,
+    renormalize_tgts: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Gather selected rows from the current batch onto CPU with canonical dtypes."""
     if indices is None:
         preds = batch_z.to(device="cpu", dtype=torch.float32).contiguous()
         tgts = batch_y.to(device="cpu", dtype=tgt_dtype).contiguous()
-        return preds, tgts
-    sel_dev = indices.to(device=batch_z.device)
-    preds = batch_z[sel_dev].to(device="cpu", dtype=torch.float32).contiguous()
-    tgts = batch_y[sel_dev].to(device="cpu", dtype=tgt_dtype).contiguous()
+    else:
+        sel_dev = indices.to(device=batch_z.device)
+        preds = batch_z[sel_dev].to(device="cpu", dtype=torch.float32).contiguous()
+        tgts = batch_y[sel_dev].to(device="cpu", dtype=tgt_dtype).contiguous()
+    if preds.is_inference():
+        preds = preds.clone()
+    if tgts.is_inference():
+        tgts = tgts.clone()
+    if renormalize_preds:
+        preds = preds / preds.sum(dim=1, keepdim=True)
+    if renormalize_tgts:
+        tgts = tgts / tgts.sum(dim=1, keepdim=True)
     return preds, tgts
 
 
@@ -188,6 +204,8 @@ def _merge_into_reservoir(
     tgt_dtype: torch.dtype,
     *,
     batch_indices: torch.Tensor | None = None,
+    renormalize_preds: bool = False,
+    renormalize_tgts: bool = False,
 ) -> _Reservoir | None:
     """Keep the top-``cap`` entries by priority key without copying rejected rows."""
     if cap == 0:
@@ -205,11 +223,25 @@ def _merge_into_reservoir(
     n_batch = batch_keys.numel()
     if prev is None:
         if n_batch <= cap:
-            preds_cpu, tgts_cpu = _select_rows_cpu(batch_z, batch_y, batch_indices, tgt_dtype)
+            preds_cpu, tgts_cpu = _select_rows_cpu(
+                batch_z,
+                batch_y,
+                batch_indices,
+                tgt_dtype,
+                renormalize_preds=renormalize_preds,
+                renormalize_tgts=renormalize_tgts,
+            )
             return batch_keys, preds_cpu, tgts_cpu
         top_keys, top_idx = torch.topk(batch_keys, cap, largest=True, sorted=True)
         sel = top_idx if batch_indices is None else batch_indices[top_idx]
-        preds_cpu, tgts_cpu = _select_rows_cpu(batch_z, batch_y, sel, tgt_dtype)
+        preds_cpu, tgts_cpu = _select_rows_cpu(
+            batch_z,
+            batch_y,
+            sel,
+            tgt_dtype,
+            renormalize_preds=renormalize_preds,
+            renormalize_tgts=renormalize_tgts,
+        )
         return top_keys, preds_cpu, tgts_cpu
 
     prev_keys, prev_preds, prev_tgts = prev
@@ -221,7 +253,14 @@ def _merge_into_reservoir(
         n_prev = cap
 
     if n_prev + n_batch <= cap:
-        preds_cpu, tgts_cpu = _select_rows_cpu(batch_z, batch_y, batch_indices, tgt_dtype)
+        preds_cpu, tgts_cpu = _select_rows_cpu(
+            batch_z,
+            batch_y,
+            batch_indices,
+            tgt_dtype,
+            renormalize_preds=renormalize_preds,
+            renormalize_tgts=renormalize_tgts,
+        )
         return (
             torch.cat([prev_keys, batch_keys]),
             torch.cat([prev_preds, preds_cpu]),
@@ -259,13 +298,21 @@ def _merge_into_reservoir(
     if new_local.numel() > 0:
         batch_local = new_local if cand_local is None else cand_local[new_local]
         sel = batch_local if batch_indices is None else batch_indices[batch_local]
-        new_preds, new_tgts = _select_rows_cpu(batch_z, batch_y, sel, tgt_dtype)
+        new_preds, new_tgts = _select_rows_cpu(
+            batch_z,
+            batch_y,
+            sel,
+            tgt_dtype,
+            renormalize_preds=renormalize_preds,
+            renormalize_tgts=renormalize_tgts,
+        )
         out_preds[~from_prev] = new_preds
         out_tgts[~from_prev] = new_tgts
 
     return top_keys, out_preds, out_tgts
 
 
+@torch.inference_mode(False)
 def collect_voxel_sample(
     model: Any,
     loader: Any,
@@ -395,6 +442,10 @@ def collect_voxel_sample(
         if batch_is_soft and y_b.ndim == 1:
             y_b = F.one_hot(y_b, num_classes).to(dtype=torch.float32)
 
+        renorm_preds = input_type == "probs" and xb.dtype in (torch.float16, torch.bfloat16)
+        renorm_tgts = (
+            batch_is_soft and y_b.ndim == 2 and yb.dtype in (torch.float16, torch.bfloat16)
+        )
         n_seen += n_batch
         tgt_dtype = torch.float32 if batch_is_soft else torch.long
         keys_b = torch.rand((n_batch,), generator=gen, dtype=torch.float64)
@@ -407,6 +458,8 @@ def collect_voxel_sample(
                 y_b,
                 resolved_max,
                 tgt_dtype,
+                renormalize_preds=renorm_preds,
+                renormalize_tgts=renorm_tgts,
             )
         else:
             assert stratified_res is not None
@@ -433,6 +486,8 @@ def collect_voxel_sample(
                     quotas[c],
                     tgt_dtype,
                     batch_indices=batch_idx_per_class[c],
+                    renormalize_preds=renorm_preds,
+                    renormalize_tgts=renorm_tgts,
                 )
 
     if n_seen == 0:

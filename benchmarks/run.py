@@ -385,6 +385,9 @@ FEATURES = """| | Fiducio | netcal | torch-uncertainty | dirichletcal |
 | Save and reload a fitted calibrator | yes | yes (`save_model`) | manual (`state_dict` + `set_model`) | not evaluated |
 | Per-class bias in vector scaling | yes | n/a | no | n/a |
 | Class-conditional calibrators (CDC, CMSap, CMSop) | yes | none among the methods tested | none among the methods tested | none among the methods tested |
+| Multi-rater MHR targets | yes | not evaluated | not evaluated | not evaluated |
+| Streaming 3D `fit_loader` / `collect_voxel_sample` | yes | not evaluated | not evaluated | not evaluated |
+| Boundary-aware ECE (`ba_ece`) and DSC/flip-rate audit | yes | not evaluated | not evaluated | not evaluated |
 
 "Flatten" means the adapter used here, not a limitation proven in the library; "not evaluated"
 means the capability was not tested for this page; "n/a" means no vector-scaling method was
@@ -464,6 +467,11 @@ def report(a):
         + ", ".join(f"{k} {x}" for k, x in sorted(v.items()))
         + f", torch {hw.torch}. "
         f"Hardware: {hw.cpu}, {hw.cores} cores, {hw.threads} torch threads.",
+        "",
+        "Note: the committed timings and memory numbers were measured on Fiducio 0.4.0 "
+        "(before 0.6.0 inference chunking/float32 parameter fixes, 0.7.0 CPU-default and "
+        "exponential temperature parameterisation, and 0.8.0's L-BFGS default for "
+        "`TemperatureScaling`). Rerun the harness for current numbers.",
         "",
     ]
     dece = (ok.ece - ok.ece_indep).abs().max()
@@ -676,11 +684,12 @@ def report(a):
             figure("scaling", "Fit time and peak memory from 100 thousand to one million voxels"),
             "Scenario `over`, 4 classes, one process per row.",
             "",
-            "Fit times reflect each library's default optimiser budget: Fiducio's temperature "
-            "scaling uses Adam with `max_iter=200`, which dominates its fit time at 1M voxels, "
-            "while netcal's default is much cheaper. Fiducio is therefore not the fastest fitter: "
-            "at 1M voxels its calibrators take tens of seconds against under a second for netcal, "
-            "though its peak memory stays far below dirichletcal's. Torch methods run with the "
+            "Fit times reflect each library's default optimiser budget at the recorded version "
+            "(on Fiducio 0.4.0, temperature scaling defaulted to Adam with `max_iter=200`, which "
+            "dominated its 1M-voxel fit time; Fiducio 0.8.0 switched `TemperatureScaling` to "
+            "L-BFGS by default). At 1M voxels the recorded 0.4.0 calibrators take tens of "
+            "seconds against under a second for netcal, though peak memory stays far below "
+            "dirichletcal's. Torch methods run with the "
             "`--threads` count (4 by default); the numpy/JAX baselines use their own thread pools, "
             "which the harness does not restrict. Fit seconds cover `fit` only, after a "
             "2 000-voxel warm-up, with imports outside the timer; peak RSS is the whole process "

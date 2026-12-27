@@ -643,3 +643,103 @@ def test_temperature_scaling_lbfgs_numerical_edge_cases_and_adam_equivalence():
     assert out_f64.dtype == torch.float32
     torch.testing.assert_close(out_f64, ts_lbfgs.transform(logits), rtol=0, atol=0)
     assert np.isfinite(cal_f64.temperature)
+
+
+def test_half_precision_probs_and_soft_targets_renormalized():
+    g = torch.Generator().manual_seed(70)
+    for dtype in (torch.bfloat16, torch.float16):
+        probs = torch.softmax(torch.randn(4, 5, 8, 8, generator=g), dim=1).to(dtype)
+        labels = torch.randint(0, 5, (4, 8, 8), generator=g)
+        cal = TemperatureScaling(input_type="probs", device="cpu").fit_loader(
+            lambda x: x, [(probs, labels)], max_voxels=200, seed=0
+        )
+        assert cal.is_fitted and math.isfinite(cal.temperature)
+
+        logits = torch.randn(2, 5, 8, 8, generator=g)
+        y_soft = torch.softmax(torch.randn(2, 5, 8, 8, generator=g), dim=1).to(dtype)
+        cal_soft = TemperatureScaling(device="cpu").fit_loader(
+            lambda x: x, [(logits, y_soft)], max_voxels=100, seed=0
+        )
+        assert cal_soft.is_fitted and math.isfinite(cal_soft.temperature)
+
+        # Also exercise uniform strategy with half-precision probs and soft targets.
+        s_unif = collect_voxel_sample(
+            lambda x: x,
+            [(probs, labels)],
+            max_voxels=120,
+            strategy="uniform",
+            seed=1,
+            input_type="probs",
+        )
+        assert s_unif.predictions.dtype == torch.float32
+        assert torch.allclose(
+            s_unif.predictions.sum(dim=1),
+            torch.ones(s_unif.predictions.shape[0]),
+            atol=1e-5,
+        )
+
+
+def test_collect_voxel_sample_under_inference_mode_soft_targets():
+    g = torch.Generator().manual_seed(71)
+    z = torch.randn(2, 3, 8, 8, generator=g)
+    y_soft = torch.softmax(torch.randn(2, 3, 8, 8, generator=g), dim=1)
+    with torch.inference_mode():
+        inf_z = z.clone()
+        inf_y = y_soft.clone()
+        sample = collect_voxel_sample(lambda x: x, [(inf_z, inf_y)], max_voxels=60, seed=0)
+    assert not sample.predictions.is_inference()
+    assert not sample.targets.is_inference()
+    cal = TemperatureScaling(device="cpu").fit(sample.predictions, sample.targets)
+    assert cal.is_fitted and math.isfinite(cal.temperature)
+
+
+def test_temperature_scaling_lbfgs_small_scale_and_huge_init():
+    torch.manual_seed(0)
+    z_base = torch.randn(4000, 4)
+    y = torch.multinomial(torch.softmax(z_base, dim=1), 1).squeeze(1)
+    z_small = z_base * 1e-4
+
+    ts_lbfgs = TemperatureScaling(device="cpu").fit(z_small, y)
+    ts_adam = TemperatureScaling(optimizer="adam", max_iter=500, device="cpu").fit(z_small, y)
+    assert ts_lbfgs.optimizer == "lbfgs"
+    assert abs(ts_lbfgs.temperature - 1e-4) < 5e-5
+    assert negative_log_likelihood(ts_lbfgs.transform(z_small), y) <= (
+        negative_log_likelihood(ts_adam.transform(z_small), y) + 1e-4
+    )
+
+    # init_temperature > exp(85) clamps strictly inside the active interval and still optimizes.
+    z_huge = z_base * 1e35
+    ts_huge = TemperatureScaling(init_temperature=1e38, device="cpu").fit(z_huge, y)
+    assert math.isfinite(ts_huge.temperature)
+    assert ts_huge.temperature < 1e36
+    assert abs(ts_huge.temperature - 1e35) / 1e35 < 0.2
+
+
+def test_fit_loader_non_iterable_val_and_max_int64_seed_and_failed_fit_rollback():
+    consumed = False
+
+    def spy_loader():
+        nonlocal consumed
+        consumed = True
+        yield torch.randn(1, 3, 4, 4), torch.randint(0, 3, (1, 4, 4))
+
+    cal = TemperatureScaling(patience=5, device="cpu")
+    with pytest.raises(ValueError, match="val_loader must be an iterable"):
+        cal.fit_loader(lambda x: x, spy_loader(), val_loader=42)
+    assert not consumed
+
+    # seed = 2**63 - 1 wraps safely when deriving val_seed.
+    g = torch.Generator().manual_seed(72)
+    batch = (torch.randn(2, 3, 4, 4, generator=g), torch.randint(0, 3, (2, 4, 4), generator=g))
+    cal_max_seed = TemperatureScaling(patience=3, max_iter=10, device="cpu").fit_loader(
+        lambda x: x, [batch], val_loader=[batch], max_voxels=32, seed=(1 << 63) - 1
+    )
+    assert cal_max_seed.is_fitted
+
+    # Failed fit after mutating patience leaves optimizer unchanged on self.
+    ts_default = TemperatureScaling(device="cpu")
+    assert ts_default.optimizer == "lbfgs"
+    ts_default.patience = 5
+    with pytest.raises(ValueError, match="requires val_predictions"):
+        ts_default.fit(batch[0], batch[1])
+    assert ts_default.optimizer == "lbfgs"

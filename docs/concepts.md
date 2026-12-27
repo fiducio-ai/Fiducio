@@ -102,14 +102,21 @@ For soft targets, use a mask; `ignore_index` applies only to hard labels.
 The nine parametric calibrators are fitted by gradient descent and expose an
 `optimizer` argument. Binary isotonic regression uses weighted PAVA instead:
 
-- `optimizer="adam"` (default) — Adam, matching the common reference
-  implementations; robust and the safe choice. Temperature scaling (including
-  the first stage of `EnsembleTemperatureScaling`) parameterises the
-  temperature as `1e-6 + exp(raw)` with Adam betas `(0.9, 0.9)`, so an extreme
-  optimum on noisy labels is reachable within the default budget while the
-  `1e-6` floor is preserved.
-- `optimizer="lbfgs"` — L-BFGS with strong-Wolfe line search, an alternative for
-  full-batch fitting. Convergence depends on the data and objective.
+- `optimizer="adam"` (default for eight of the nine parametric calibrators) —
+  Adam, matching the common reference implementations; robust and the safe
+  choice. Temperature scaling (including the first stage of
+  `EnsembleTemperatureScaling`) parameterises the temperature as
+  `1e-6 + exp(raw)` with Adam betas `(0.9, 0.9)`, so an extreme optimum on
+  noisy labels is reachable within the default budget while the `1e-6` floor is
+  preserved.
+- `optimizer="lbfgs"` (default for `TemperatureScaling` when early stopping is
+  unset) — L-BFGS with strong-Wolfe line search, fast and accurate for the
+  1-D temperature-scaling objective (evaluated in `float64`) and an alternative
+  for full-batch fitting on the other calibrators. When `patience` or
+  `lr_patience` is passed to `TemperatureScaling` without an explicit
+  `optimizer`, it automatically resolves to `"adam"`. Passing
+  `optimizer="lbfgs"` explicitly together with early stopping raises
+  `ValueError`.
 
 `lr` and `max_iter` default to per-optimizer values (Adam: `lr=0.1`,
 `max_iter=200`; L-BFGS: `lr=1.0`, `max_iter=100`; the class-conditional
@@ -122,7 +129,10 @@ graph.
 
 ## Early stopping
 
-With `optimizer="adam"` (the default), every parametric calibrator can stop on a
+With `optimizer="adam"` (the default for eight of the nine parametric
+calibrators, and automatically selected by `TemperatureScaling` when
+`patience`/`lr_patience` is passed without an explicit `optimizer`), every
+parametric calibrator can stop on a
 held-out validation set instead of running a fixed number of iterations. This is
 the recipe used in the paper (Adam, early stopping on the validation NLL,
 learning rate decayed on plateaus):
@@ -183,11 +193,15 @@ voxels is meaningless; use `transform` when masks matter.
 
 ## Memory and large volumes
 
-Fitting holds predictions and **all valid voxels** in memory; there is no
-streaming or batched optimizer. Isotonic fitting additionally sorts the valid
-scores. For large 3D data, use a representative subset or a region-of-interest
-mask, and record the sampling policy. A foreground-balanced sample changes the
-target voxel population and may not calibrate complete volumes. `transform` maps
+For large 3D datasets that do not fit in memory at once, use
+`Calibrator.fit_loader(model, loader, max_voxels=..., strategy="stratified")`
+(built on `collect_voxel_sample`), which streams batches under `torch.no_grad()`
+and retains at most `max_voxels` valid voxels on CPU via bounded online
+priority-reservoir sampling (`"stratified"` or `"uniform"`). Direct `fit(...)`
+still holds predictions and **all valid voxels** in memory, and isotonic fitting
+additionally sorts the retained valid scores. A class-stratified or foreground-balanced
+sample changes the target voxel population and may not calibrate complete
+volumes; record the strategy and seed with the checkpoint. `transform` maps
 large inputs in chunks; `BinaryIsotonicCalibration` still maps the whole input,
 so apply it one case at a time when inference memory is limited.
 
@@ -206,10 +220,13 @@ Fiducio is deliberately model-agnostic. The integration is always the same:
 3. `fit` a calibrator and `save` it.
 4. At deployment, apply `transform` to fresh logits.
 
-For **U-Net** the logits are the network output before softmax. For **nnU-Net**
-they are the per-voxel class scores (you can calibrate before the usual argmax).
-For **SegFormer** they are the segmentation head logits, upsampled to the label
-resolution. In every case Fiducio only sees `(B, C, *spatial)` tensors.
+For **U-Net** the logits are the network output before softmax. For **nnU-Net**,
+standard `nnUNetv2_predict --save_probabilities` exports softmax probabilities
+(`input_type="probs"`), while custom heads that expose pre-softmax scores can
+use `input_type="logits"`; see the [nnU-Net v2 guide](guides/nnunet.md). For
+**MONAI** pipelines, see the [MONAI guide](guides/monai.md). For **SegFormer**
+they are the segmentation head logits, upsampled to the label resolution. In
+every case Fiducio only sees `(B, C, *spatial)` tensors.
 
 ## Validation and numerical behavior
 

@@ -431,6 +431,8 @@ def compare_calibrators(
         preserves_argmax=True,
         preserves_order=True,
     )
+    if rank_by == "ba_ece" and math.isnan(uncalibrated.ba_ece):
+        raise ValueError("cannot rank calibrators by 'ba_ece': all candidate values are NaN")
 
     fitted_map: dict[str, Calibrator] = {}
     rows: list[ComparisonRow] = []
@@ -648,6 +650,11 @@ def _resolve_candidates(
                     f"calibrator {name!r} has input_type={cal.input_type!r}, which does not match "
                     f"compare_calibrators(..., input_type={input_type!r})"
                 )
+            if cal.ignore_index != ignore_index:
+                raise ValueError(
+                    f"calibrator {name!r} has ignore_index={cal.ignore_index!r}, which does not "
+                    f"match compare_calibrators(..., ignore_index={ignore_index!r})"
+                )
             raw[name] = deepcopy(cal)
 
     need_argmax = require_argmax_preserving or require_order_preserving
@@ -683,6 +690,14 @@ def _canonical_probs(
             probs.masked_fill_(~valid_mask.unsqueeze(1), 0.0)
             return probs
         return F.softmax(preds_f32, dim=1)
+    if predictions.dtype in (torch.float16, torch.bfloat16):
+        if valid_mask is not None:
+            safe = preds_f32.masked_fill(~valid_mask.unsqueeze(1), 0.0)
+            denom = safe.sum(dim=1, keepdim=True).clamp_min(1e-12)
+            probs = safe / denom
+            probs.masked_fill_(~valid_mask.unsqueeze(1), 0.0)
+            return probs
+        return preds_f32 / preds_f32.sum(dim=1, keepdim=True)
     if valid_mask is not None:
         return preds_f32.masked_fill(~valid_mask.unsqueeze(1), 0.0)
     return preds_f32
@@ -902,6 +917,9 @@ def _draw_grouped_barh(
             edgecolor="black",
             linewidth=0.5,
         )
+        for pos, raw in zip(y + offset, raw_values, strict=True):
+            if not math.isfinite(raw):
+                ax.text(0.0, float(pos), " n/a", va="center", ha="left", fontsize="small")
     ax.set_yticks(y, _entry_labels(entries, best_name))
     ax.set_xlabel("Metric value (lower is better)")
     ax.set_title("Calibrator comparison")

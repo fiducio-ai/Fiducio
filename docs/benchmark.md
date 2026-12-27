@@ -4,7 +4,7 @@ Fiducio against netcal, torch-uncertainty and dirichletcal on synthetic voxels. 
 
 Versions (recorded with the results): dirichletcal 0.5.3, fiducio 0.4.0, netcal 1.4.0, torch-uncertainty 0.13.0, torch 2.15.0+cpu. Hardware: Intel(R) Xeon(R) W-2225 CPU @ 4.10GHz, 8 cores, 4 torch threads.
 
-The timings and memory numbers were measured on Fiducio 0.4.0. Fiducio 0.6.0 changed inference chunking and parameter dtypes, so rerun the harness for current timings.
+The timings and memory numbers were measured on Fiducio 0.4.0 (before 0.6.0 inference chunking/float32 parameter fixes, 0.7.0 CPU-default and exponential temperature parameterisation, and 0.8.0's L-BFGS default for `TemperatureScaling`). Rerun the harness for current timings.
 
 ## Reading these results
 
@@ -296,7 +296,7 @@ With raw float32 probabilities netcal leaves `T = 1`: its median NLL is 1.2409, 
 
 Scenario `over`, 4 classes, one process per row.
 
-Fit times reflect each library's default optimiser budget: Fiducio's temperature scaling uses Adam with `max_iter=200`, which dominates its fit time at 1M voxels, while netcal's default is much cheaper. Fiducio is therefore not the fastest fitter: at 1M voxels its calibrators take tens of seconds against under a second for netcal, though its peak memory stays far below dirichletcal's. Torch methods run with the `--threads` count (4 by default); the numpy/JAX baselines use their own thread pools, which the harness does not restrict. Fit seconds cover `fit` only, after a 2 000-voxel warm-up, with imports outside the timer; peak RSS is the whole process high-water mark.
+Fit times reflect each library's default optimiser budget at the recorded version (on Fiducio 0.4.0, temperature scaling defaulted to Adam with `max_iter=200`, which dominated its 1M-voxel fit time; Fiducio 0.8.0 switched `TemperatureScaling` to L-BFGS by default). At 1M voxels the recorded 0.4.0 calibrators take tens of seconds against under a second for netcal, though peak memory stays far below dirichletcal's. Torch methods run with the `--threads` count (4 by default); the numpy/JAX baselines use their own thread pools, which the harness does not restrict. Fit seconds cover `fit` only, after a 2 000-voxel warm-up, with imports outside the timer; peak RSS is the whole process high-water mark.
 
 The table reports medians over 3 repetitions; the figures show no spread.
 
@@ -365,6 +365,9 @@ The graph shows CUDA rows only; the table also includes CPU baselines. Medians o
 | Save and reload a fitted calibrator | yes | yes (`save_model`) | manual (`state_dict` + `set_model`) | not evaluated |
 | Per-class bias in vector scaling | yes | n/a | no | n/a |
 | Class-conditional calibrators (CDC, CMSap, CMSop) | yes | none among the methods tested | none among the methods tested | none among the methods tested |
+| Multi-rater MHR targets | yes | not evaluated | not evaluated | not evaluated |
+| Streaming 3D `fit_loader` / `collect_voxel_sample` | yes | not evaluated | not evaluated | not evaluated |
+| Boundary-aware ECE (`ba_ece`) and DSC/flip-rate audit | yes | not evaluated | not evaluated | not evaluated |
 
 "Flatten" means the adapter used here, not a limitation proven in the library; "not evaluated"
 means the capability was not tested for this page; "n/a" means no vector-scaling method was

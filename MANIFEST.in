@@ -4,5 +4,6 @@ recursive-include tests *.py *.json *.pt
 recursive-include reproducibility *.py *.md
 recursive-include docs *.md *.html *.css *.js *.png *.jpg *.woff2 *.txt *.ico
 recursive-include examples *.py
+recursive-include notebooks *.ipynb
 recursive-include scripts *.py
 include SECURITY.md CONTRIBUTING.md

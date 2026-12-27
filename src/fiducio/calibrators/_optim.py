@@ -223,26 +223,35 @@ def fit_temperature(
     monitored only when both are given.
     """
     init = max(init_temperature, _T_EPS)
+    # Keep the starting point strictly inside the clamp interval because
+    # torch.clamp has zero derivative at and beyond its exact endpoints.
+    init_raw = max(_RAW_T_MIN + 1e-3, min(_RAW_T_MAX - 1e-3, math.log(init)))
     # Parameterise T = floor + exp(raw): for large T this behaves like log(T)
     # so extreme temperatures (e.g. near-uniform predictions) are reachable
     # within the default iteration budget, while the positive exp term keeps
     # the gradient non-zero near the documented floor (unlike a clamped log-T).
-    raw_t = torch.tensor(math.log(init), dtype=torch.float32, device=z_flat.device).requires_grad_(
-        True
-    )
+    # Evaluate L-BFGS in float64 (matching EnsembleTemperatureScaling) so
+    # small-scale / underconfident logits do not stall on float32 ULP rounding.
+    use_double = normalize_optimizer(optimizer) == "lbfgs"
+    dtype = torch.float64 if use_double else torch.float32
+    z_work = z_flat.double() if use_double else z_flat
+    y_work = y_flat.double() if (use_double and y_flat.is_floating_point()) else y_flat
+    raw_t = torch.tensor(init_raw, dtype=dtype, device=z_flat.device).requires_grad_(True)
 
     def temperature() -> torch.Tensor:
         return _T_EPS + torch.exp(raw_t.clamp(_RAW_T_MIN, _RAW_T_MAX))
 
     def loss_fn() -> torch.Tensor:
-        return F.cross_entropy(z_flat / temperature(), y_flat)
+        return F.cross_entropy(z_work / temperature(), y_work)
 
     val_fn = None
     if val is not None:
         z_val, y_val = val
+        z_val_work = z_val.double() if use_double else z_val
+        y_val_work = y_val.double() if (use_double and y_val.is_floating_point()) else y_val
 
         def val_fn() -> torch.Tensor:
-            return F.cross_entropy(z_val / temperature(), y_val)
+            return F.cross_entropy(z_val_work / temperature(), y_val_work)
 
     minimize(
         optimizer,

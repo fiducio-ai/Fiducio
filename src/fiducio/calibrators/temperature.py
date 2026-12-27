@@ -32,7 +32,8 @@ class TemperatureScaling(Calibrator):
         Initial temperature (must be positive).
     optimizer:
         ``"lbfgs"`` or ``"adam"``. Defaults to ``None``, which resolves to
-        ``"lbfgs"`` (fast and exact for this 1-D convex objective), or to
+        ``"lbfgs"`` (fast and exact for this 1-D unimodal objective, convex in
+        ``1/T``), or to
         ``"adam"`` when ``patience`` or ``lr_patience`` is given. Passing
         ``optimizer="lbfgs"`` explicitly together with early stopping still
         raises ``ValueError``.

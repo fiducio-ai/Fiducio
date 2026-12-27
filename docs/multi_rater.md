@@ -166,10 +166,11 @@ For real data, split by patient before selecting voxels, and fix the ensemble
 pooling, class merging and ROI before fitting. Record splits, raters, versions,
 mask policy and any sampling seed with the checkpoint. Sampling to balance
 foreground and background changes the target voxel distribution, so calibration
-on that sample does not guarantee calibration on complete volumes. All fits
-remain in memory, including isotonic sorting (O(N log N) time, O(N) memory); a
-sampled voxel table must therefore be prepared and described explicitly for
-large data.
+on that sample does not guarantee calibration on complete volumes. For large
+3D multi-rater datasets, `Calibrator.fit_loader` / `collect_voxel_sample`
+provides bounded-memory streaming sampling; direct `fit` calls and isotonic
+sorting (O(N log N) time, O(N) memory) still operate on the retained voxels in
+memory.
 
 Do not select the calibrator, fitting bins or ROI on the test set. MHR fitting
 need not improve every test metric: isotonic squared error, parametric

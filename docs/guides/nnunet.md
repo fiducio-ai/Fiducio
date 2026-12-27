@@ -317,9 +317,9 @@ calibrated_probs = deployed.transform(new_probs)  # (1, C, *spatial), probabilit
 
 If you want validation-NLL early stopping instead, configure it on the
 calibrator (for example `TemperatureScaling(patience=20, lr_patience=10, ...)`)
-and pass the disjoint `val_loader=val_loader` to `fit_loader`. `fit_loader`
-then sets `optimizer="adam"` for `TemperatureScaling`; `L-BFGS` cannot use early
-stopping. A fitted calibrator can also be applied through
+and pass the disjoint `val_loader=val_loader` to `fit_loader`. `TemperatureScaling`
+then resolves its optimizer to `"adam"` automatically when no explicit `optimizer`
+is passed; `L-BFGS` cannot use early stopping. A fitted calibrator can also be applied through
 `fiducio.segmentation_audit` on each new test case before writing post-processed
 predictions.
 

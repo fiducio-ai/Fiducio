@@ -9,6 +9,12 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
+from .sampling import (
+    _validate_model_and_loader,
+    _validate_positive_int,
+    _validate_sampling_args,
+    collect_voxel_sample,
+)
 from .utils import (
     flatten_valid,
     resolve_device,
@@ -195,6 +201,110 @@ class Calibrator(ABC):
         candidate._fitted = True
         self.__dict__.update(candidate.__dict__)
         return self
+
+    @torch.inference_mode(False)
+    def fit_loader(
+        self,
+        model: Any,
+        loader: Any,
+        *,
+        max_voxels: int = 200_000,
+        strategy: str = "stratified",
+        seed: int | None = 0,
+        inference_device: DeviceLike | None = None,
+        val_loader: Any | None = None,
+        val_max_voxels: int | None = None,
+    ) -> Calibrator:
+        """Fit the calibrator by streaming a model and DataLoader with bounded memory.
+
+        Collects at most ``max_voxels`` valid voxels on CPU via
+        :func:`fiducio.sampling.collect_voxel_sample` (without changing
+        ``model.training``) and delegates to :meth:`fit`.
+
+        Parameters
+        ----------
+        model:
+            Callable or :class:`torch.nn.Module` returning ``(B, C, *spatial)``
+            logits or probabilities (matching ``self.input_type``).
+        loader:
+            Iterable yielding ``(inputs, targets)`` or ``(inputs, targets, mask)``
+            batches for calibration fitting.
+        max_voxels:
+            Maximum number of valid calibration voxels retained on CPU
+            (default ``200_000``).
+        strategy:
+            ``"stratified"`` (default) or ``"uniform"`` voxel sampling.
+        seed:
+            Random seed for voxel sampling (default ``0``), or ``None``.
+        inference_device:
+            Device used to run ``model`` forward passes. ``None`` defaults to
+            the model's first parameter/buffer device (or CPU). Calibration
+            fitting itself still runs on ``self.device``.
+        val_loader:
+            Optional validation loader for early stopping (required when
+            ``patience`` or ``lr_patience`` is configured, rejected otherwise).
+        val_max_voxels:
+            Maximum number of valid validation voxels retained when
+            ``val_loader`` is given. Defaults to ``max_voxels``.
+        """
+        self._validate_hyperparameters()
+        if self._stopping is not None and val_loader is None:
+            raise ValueError(
+                "early stopping (patience / lr_patience) requires val_loader in fit_loader()"
+            )
+        if val_loader is not None and not self._supports_early_stopping:
+            raise ValueError(
+                f"{type(self).__name__} does not support early stopping; omit val_loader"
+            )
+        if val_loader is not None and self._stopping is None:
+            raise ValueError(
+                "val_loader was given but early stopping is not configured; set "
+                "patience and/or lr_patience on the calibrator"
+            )
+        _validate_model_and_loader(model, loader, loader_name="loader")
+        if val_loader is not None:
+            _validate_model_and_loader(model, val_loader, loader_name="val_loader")
+        resolved_max, resolved_strategy, resolved_seed, _ = _validate_sampling_args(
+            max_voxels=max_voxels,
+            strategy=strategy,
+            seed=seed,
+            input_type=self.input_type,
+            ignore_index=self.ignore_index,
+        )
+        resolved_val_max = (
+            resolved_max
+            if val_max_voxels is None
+            else _validate_positive_int(val_max_voxels, "val_max_voxels")
+        )
+
+        sample = collect_voxel_sample(
+            model,
+            loader,
+            max_voxels=resolved_max,
+            strategy=resolved_strategy,
+            seed=resolved_seed,
+            device=inference_device,
+            input_type=self.input_type,
+            ignore_index=self.ignore_index,
+        )
+        if val_loader is not None:
+            val_sample = collect_voxel_sample(
+                model,
+                val_loader,
+                max_voxels=resolved_val_max,
+                strategy=resolved_strategy,
+                seed=None if resolved_seed is None else resolved_seed + 1,
+                device=inference_device,
+                input_type=self.input_type,
+                ignore_index=self.ignore_index,
+            )
+            return self.fit(
+                sample.predictions,
+                sample.targets,
+                val_predictions=val_sample.predictions,
+                val_targets=val_sample.targets,
+            )
+        return self.fit(sample.predictions, sample.targets)
 
     def transform(self, predictions: Any, mask: Any | None = None) -> torch.Tensor:
         """Apply calibration and return probabilities of the input shape.

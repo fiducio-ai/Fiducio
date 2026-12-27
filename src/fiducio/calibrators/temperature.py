@@ -23,7 +23,7 @@ class TemperatureScaling(Calibrator):
     ``init_temperature`` is raised to ``1e-6`` and fitting cannot return below
     that floor. Fitting parameterises ``T = 1e-6 + exp(raw)``, which behaves
     like ``log(T)`` for large temperatures, so extreme optima (very large
-    temperatures on noisy labels) remain reachable within the default Adam
+    temperatures on noisy labels) remain reachable within the default iteration
     budget while the gradient stays non-zero near the floor.
 
     Parameters
@@ -31,16 +31,20 @@ class TemperatureScaling(Calibrator):
     init_temperature:
         Initial temperature (must be positive).
     optimizer:
-        ``"adam"`` (default) or ``"lbfgs"``.
+        ``"lbfgs"`` or ``"adam"``. Defaults to ``None``, which resolves to
+        ``"lbfgs"`` (fast and exact for this 1-D convex objective), or to
+        ``"adam"`` when ``patience`` or ``lr_patience`` is given. Passing
+        ``optimizer="lbfgs"`` explicitly together with early stopping still
+        raises ``ValueError``.
     lr:
-        Learning rate. Defaults to ``0.1`` (Adam) or ``1.0`` (L-BFGS).
+        Learning rate. Defaults to ``1.0`` (L-BFGS) or ``0.1`` (Adam).
     max_iter:
-        Maximum optimizer iterations. Defaults to ``200`` (Adam) or ``100``
-        (L-BFGS).
+        Maximum optimizer iterations. Defaults to ``100`` (L-BFGS) or ``200``
+        (Adam).
     patience, min_delta, lr_patience, lr_factor:
         Optional validation-based early stopping (Adam only), see
         :class:`fiducio.Calibrator`. ``fit`` then requires ``val_predictions``
-        and ``val_targets``.
+        and ``val_targets`` (or ``val_loader`` in :meth:`fit_loader`).
     input_type, ignore_index, device:
         See :class:`fiducio.Calibrator`.
 
@@ -56,7 +60,7 @@ class TemperatureScaling(Calibrator):
         self,
         *,
         init_temperature: float = 1.0,
-        optimizer: str = "adam",
+        optimizer: str | None = None,
         lr: float | None = None,
         max_iter: int | None = None,
         patience: int | None = None,
@@ -69,9 +73,40 @@ class TemperatureScaling(Calibrator):
     ) -> None:
         super().__init__(input_type=input_type, ignore_index=ignore_index, device=device)
         self.init_temperature = positive_finite(init_temperature, "init_temperature")
-        self.optimizer, self.lr, self.max_iter = resolve_optimizer(optimizer, lr, max_iter)
+        self._explicit_optimizer = optimizer is not None
+        self._explicit_lr = lr is not None
+        self._explicit_max_iter = max_iter is not None
+        if optimizer is None:
+            resolved_optimizer = (
+                "adam" if (patience is not None or lr_patience is not None) else "lbfgs"
+            )
+        else:
+            resolved_optimizer = optimizer
+        self.optimizer, self.lr, self.max_iter = resolve_optimizer(resolved_optimizer, lr, max_iter)
+        self._default_lr = self.lr
+        self._default_max_iter = self.max_iter
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
         self.temperature: float = max(float(init_temperature), _T_EPS)
+
+    def _refresh_stopping(self) -> None:
+        if (
+            not self._explicit_optimizer
+            and self.optimizer == "lbfgs"
+            and (self.patience is not None or self.lr_patience is not None)
+        ):
+            lr = None if (not self._explicit_lr and self.lr == self._default_lr) else self.lr
+            max_iter = (
+                None
+                if (not self._explicit_max_iter and self.max_iter == self._default_max_iter)
+                else self.max_iter
+            )
+            opt, resolved_lr, resolved_iter = resolve_optimizer("adam", lr, max_iter)
+            self._init_stopping(
+                opt, self.patience, self.min_delta, self.lr_patience, self.lr_factor
+            )
+            self.optimizer, self.lr, self.max_iter = opt, resolved_lr, resolved_iter
+            return
+        super()._refresh_stopping()
 
     def _validate_hyperparameters(self) -> None:
         super()._validate_hyperparameters()

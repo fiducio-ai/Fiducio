@@ -10,10 +10,11 @@ from fiducio import load_calibrator, negative_log_likelihood
 from fiducio.registry import get_calibrator_class
 
 
-def test_default_optimizer_is_adam():
+def test_default_optimizer_per_calibrator():
     for calibrator_id in ALL_CALIBRATOR_IDS:
         cal = get_calibrator_class(calibrator_id)(device="cpu")
-        assert cal.optimizer == "adam"
+        expected = "lbfgs" if calibrator_id == "temperature_scaling" else "adam"
+        assert cal.optimizer == expected
 
 
 @pytest.mark.parametrize("calibrator_id", ALL_CALIBRATOR_IDS)

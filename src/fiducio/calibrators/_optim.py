@@ -20,6 +20,10 @@ from ..utils.tensors import positive_finite
 
 #: Floor applied to every fitted temperature (and the initial value).
 _T_EPS = 1e-6
+#: Safe float32 log-temperature bounds so ``exp(raw_t)`` never overflows during
+#: L-BFGS strong-Wolfe line search (``exp(85) ~= 8.2e36 < float32.max``).
+_RAW_T_MIN = -30.0
+_RAW_T_MAX = 85.0
 
 
 def resolve_optimizer(
@@ -119,7 +123,14 @@ def minimize(
             check_params(gradients=True)
             return loss
 
-        lbfgs.step(closure)
+        try:
+            lbfgs.step(closure)
+        except RuntimeError as exc:
+            if "overflow" in str(exc).lower():
+                raise ValueError(
+                    "optimization produced non-finite parameters or gradients"
+                ) from exc
+            raise
         check_params()
         with torch.no_grad():
             checked_loss()
@@ -221,7 +232,7 @@ def fit_temperature(
     )
 
     def temperature() -> torch.Tensor:
-        return _T_EPS + torch.exp(raw_t)
+        return _T_EPS + torch.exp(raw_t.clamp(_RAW_T_MIN, _RAW_T_MAX))
 
     def loss_fn() -> torch.Tensor:
         return F.cross_entropy(z_flat / temperature(), y_flat)

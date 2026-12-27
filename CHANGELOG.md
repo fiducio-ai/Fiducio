@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
+### Added
+
+- **Segmentation evaluation toolkit** (`boundary_mask`, `boundary_aware_ece` /
+  `ba_ece`, `segmentation_audit`, `SegmentationAudit`): pure-PyTorch 2D/3D
+  morphological boundary extraction (`full` or `axial` connectivity, configurable
+  `dilation`, strict valid-neighbor exclusion of masked/`ignore_index` voxels,
+  and soft-target support), boundary-aware ECE (default `n_bins=15`,
+  `boundary_source="targets" | "union"`, `reduction="voxel" | "case"`), and
+  before/after DSC delta and flip-rate auditing with `.summary()` and
+  JSON-serializable `.to_dict()`.
+- **Per-case metric aggregation**: keyword-only `reduction="voxel" | "case"` on
+  `expected_calibration_error`, `unweighted_calibration_error` /
+  `average_calibration_error`, `negative_log_likelihood`, and `brier_score`.
+- **Bounded 3D streaming sampling and fitting** (`collect_voxel_sample`,
+  `VoxelSample`, `Calibrator.fit_loader`): streams batches from a `(model, loader)`
+  under `torch.no_grad()` without changing `model.training`, retaining at most
+  `max_voxels` valid voxels on CPU in `float32` via exact online
+  priority-reservoir sampling (`"uniform"` or class-`"stratified"` water-filling).
+  Renormalizes half-precision (`float16`/`bfloat16`) probabilities and soft
+  targets on cast to `float32`, works cleanly inside `torch.inference_mode()`,
+  and supports optional `val_loader` early stopping.
+- **Turnkey calibrator selection** (`compare_calibrators`, `ComparisonResult`,
+  `ComparisonRow`): fits a default or custom suite on a calibration split,
+  evaluates `NLL`, `ECE`, `ACE`, `Brier`, `BA-ECE`, `Dice`, `ΔDice`, `flip_rate`,
+  and `fit_seconds` on a held-out validation split, supports
+  `require_argmax_preserving` / `require_order_preserving` filtering, and
+  provides `.summary()`, `.to_dict()`, and optional `.plot()`.
+- **Ecosystem guides, Colab notebook, and example**: added `docs/guides/nnunet.md`
+  (nnU-Net v2 `--save_probabilities` workflow), `docs/guides/monai.md`
+  (`ApplyFiducioCalibratord` transform + streaming `fit_loader`),
+  `notebooks/quickstart_segformer_colab.ipynb` (pretrained SegFormer quickstart),
+  and `examples/compare_and_audit.py`.
+
+### Changed
+
+- `TemperatureScaling` now defaults to `optimizer=None`, resolving to `"lbfgs"`
+  (evaluated in `float64` with strict interior clamping inside
+  `[-30, 85]` and overflow guarding) when early stopping is unset, and
+  automatically resolving to `"adam"` when `patience` or `lr_patience` is passed
+  without an explicit `optimizer`. Explicit `optimizer="lbfgs"` with early
+  stopping continues to raise `ValueError`.
+- `Calibrator.fit` and `Calibrator.fit_loader` validate hyperparameters on a
+  deepcopy candidate so failed fits never mutate `self`.
+- `MANIFEST.in` now includes `notebooks/*.ipynb` in the source distribution
+  (excluded from the runtime wheel).
+
+### Docs
+
+- Refreshed `README.md`, `docs/index.md`, `docs/calibrators.md`,
+  `docs/concepts.md`, `docs/multi_rater.md`, `docs/examples.md`,
+  `docs/api/metrics.md`, `mkdocs.yml`, and `benchmarks/run.py` /
+  `docs/benchmark.md` to document the v0.8.0 APIs, add the `diagnose()` hook and
+  feature comparison table, add Colab/PyPI/TMLR badges, and align staleness
+  notes for the recorded 0.4.0 benchmark timings.
+
+### CI
+
+- Added `examples/compare_and_audit.py` to the wheel-tests example loop in
+  `.github/workflows/validate.yml`.
+
 ## [0.7.0] - 2026-12-27
 
 ### Changed
@@ -384,7 +446,8 @@ Calibration in Semantic Segmentation* (Transactions on Machine Learning Research
   reliability figure (`examples/readme_figure.py`), locked uv development
   environments and a CI matrix for Python 3.10, 3.11 and 3.12.
 
-[Unreleased]: https://github.com/fiducio-ai/Fiducio/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/fiducio-ai/Fiducio/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/fiducio-ai/Fiducio/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/fiducio-ai/Fiducio/compare/v0.4.0...v0.6.0

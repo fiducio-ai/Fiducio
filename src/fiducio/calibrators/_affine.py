@@ -41,6 +41,7 @@ class _AffineCalibrator(Calibrator):
     """
 
     _mode: str = "matrix"
+    _stopping_config = True
 
     def __init__(
         self,
@@ -66,6 +67,14 @@ class _AffineCalibrator(Calibrator):
         self._weight: torch.Tensor | None = None  # (C, C) or (C,) for diagonal
         self._bias: torch.Tensor | None = None  # (C,)
         self._row_sum: torch.Tensor | None = None
+
+    def _validate_hyperparameters(self) -> None:
+        super()._validate_hyperparameters()
+        self.lambda_reg = positive_finite(self.lambda_reg, "lambda_reg", allow_zero=True)
+        self.mu_reg = positive_finite(self.mu_reg, "mu_reg", allow_zero=True)
+        self.optimizer, self.lr, self.max_iter = resolve_optimizer(
+            self.optimizer, self.lr, self.max_iter
+        )
 
     # --------------------------------------------------------------- internals
 

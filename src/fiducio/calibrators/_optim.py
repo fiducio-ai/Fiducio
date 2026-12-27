@@ -16,7 +16,7 @@ import torch
 import torch.nn.functional as F
 
 from ..utils.stopping import StoppingRule, normalize_optimizer
-from ..utils.tensors import inverse_softplus, positive_finite
+from ..utils.tensors import positive_finite
 
 #: Floor applied to every fitted temperature (and the initial value).
 _T_EPS = 1e-6
@@ -74,6 +74,7 @@ def minimize(
     max_iter: int,
     val_fn: Callable[[], torch.Tensor | float] | None = None,
     stopping: StoppingRule | None = None,
+    adam_betas: tuple[float, float] = (0.9, 0.999),
 ) -> None:
     """Minimize ``loss_fn`` over ``params`` in place.
 
@@ -125,7 +126,7 @@ def minimize(
         return
 
     rule = stopping if val_fn is not None else None
-    adam = torch.optim.Adam(params, lr=lr)
+    adam = torch.optim.Adam(params, lr=lr, betas=adam_betas)
     scheduler = None
     if rule is not None and rule.lr_patience is not None:
         scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
@@ -138,6 +139,31 @@ def minimize(
         if not math.isfinite(value):
             raise ValueError("optimization produced a non-finite monitored loss")
         return value
+
+    if rule is None:
+        # Without a monitored validation loss, evaluate the loss once per step:
+        # the gradient pass at the current iterate also supplies its best-state
+        # comparison, and one final pass evaluates the last step.
+        best_loss = math.inf
+        best_state = [p.detach().clone() for p in params]
+        for _ in range(max_iter):
+            adam.zero_grad()
+            loss = checked_loss()
+            value = float(loss.detach())
+            if value < best_loss:
+                best_loss = value
+                best_state = [p.detach().clone() for p in params]
+            loss.backward()
+            check_params(gradients=True)
+            adam.step()
+            check_params()
+        final_loss = monitor()
+        if final_loss < best_loss:
+            best_state = [p.detach().clone() for p in params]
+        with torch.no_grad():
+            for p, best in zip(params, best_state, strict=True):
+                p.copy_(best)
+        return
 
     best_loss = monitor()
     patience_best = best_loss
@@ -186,17 +212,26 @@ def fit_temperature(
     monitored only when both are given.
     """
     init = max(init_temperature, _T_EPS)
-    raw_t = inverse_softplus(init, z_flat.device).requires_grad_(True)
+    # Parameterise T = floor + exp(raw): for large T this behaves like log(T)
+    # so extreme temperatures (e.g. near-uniform predictions) are reachable
+    # within the default iteration budget, while the positive exp term keeps
+    # the gradient non-zero near the documented floor (unlike a clamped log-T).
+    raw_t = torch.tensor(math.log(init), dtype=torch.float32, device=z_flat.device).requires_grad_(
+        True
+    )
+
+    def temperature() -> torch.Tensor:
+        return _T_EPS + torch.exp(raw_t)
 
     def loss_fn() -> torch.Tensor:
-        return F.cross_entropy(z_flat / (F.softplus(raw_t) + _T_EPS), y_flat)
+        return F.cross_entropy(z_flat / temperature(), y_flat)
 
     val_fn = None
     if val is not None:
         z_val, y_val = val
 
         def val_fn() -> torch.Tensor:
-            return F.cross_entropy(z_val / (F.softplus(raw_t) + _T_EPS), y_val)
+            return F.cross_entropy(z_val / temperature(), y_val)
 
     minimize(
         optimizer,
@@ -206,5 +241,8 @@ def fit_temperature(
         max_iter=max_iter,
         val_fn=val_fn,
         stopping=stopping,
+        adam_betas=(0.9, 0.9),
     )
-    return float((F.softplus(raw_t) + _T_EPS).detach().cpu().item())
+    # ``_T_EPS`` is not exactly representable in float32; clamp the returned
+    # Python float so the documented floor holds against the decimal literal.
+    return max(float(temperature().detach().cpu().item()), _T_EPS)

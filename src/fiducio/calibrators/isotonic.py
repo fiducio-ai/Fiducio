@@ -74,6 +74,16 @@ class BinaryIsotonicCalibration(Calibrator):
         if self.patience is not None or self.lr_patience is not None:
             raise ValueError("binary isotonic calibration does not support early stopping")
 
+    def _validate_hyperparameters(self) -> None:
+        super()._validate_hyperparameters()
+        try:
+            bins = 0 if isinstance(self.n_bins, bool) else operator.index(self.n_bins)
+        except TypeError:
+            bins = 0
+        if bins < 1:
+            raise ValueError("n_bins must be an integer >= 1")
+        self.n_bins = bins
+
     def _to_canonical(self, predictions: torch.Tensor) -> torch.Tensor:
         p = predictions.float()
         return p if self.input_type == "probs" else p.softmax(dim=1)

@@ -26,6 +26,7 @@ over all voxels (joint) or over the validation voxels routed to each expert
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 
 import torch
@@ -51,6 +52,7 @@ class _ClassConditionalBase(Calibrator):
     _input_space = "logprobs"
     #: whether expert parameters are mapped through softplus to be positive.
     _positive_params: bool = False
+    _stopping_config = True
 
     def __init__(
         self,
@@ -84,6 +86,18 @@ class _ClassConditionalBase(Calibrator):
         self._raw_b: torch.Tensor | None = None  # (C, K, K) or (C, C, C)
         self._raw_mu: torch.Tensor | None = None  # (C, K) or (C, C)
 
+    def _validate_hyperparameters(self) -> None:
+        super()._validate_hyperparameters()
+        self.lambda_reg = positive_finite(self.lambda_reg, "lambda_reg", allow_zero=True)
+        self.mu_reg = positive_finite(self.mu_reg, "mu_reg", allow_zero=True)
+        self.init_alpha = positive_finite(self.init_alpha, "init_alpha")
+        self.init_floor = positive_finite(self.init_floor, "init_floor")
+        if not isinstance(self.independent_experts, bool):
+            raise ValueError("independent_experts must be a bool")
+        self.optimizer, self.lr, self.max_iter = resolve_optimizer(
+            self.optimizer, self.lr, self.max_iter, adam_lr=1e-2
+        )
+
     # ------------------------------------------------------- parameter helpers
 
     def _matrix_dim(self, num_classes: int) -> int:
@@ -112,9 +126,17 @@ class _ClassConditionalBase(Calibrator):
         return F.softplus(raw) if self._positive_params else raw
 
     @staticmethod
+    @lru_cache(maxsize=64)
     def _competitor_indices(num_classes: int, device: torch.device) -> torch.Tensor:
         base = torch.arange(num_classes, device=device)
         return torch.stack([base[base != c] for c in range(num_classes)], dim=0)
+
+    @staticmethod
+    def _class_groups(top: torch.Tensor, num_classes: int) -> tuple[torch.Tensor, list[int]]:
+        """Stable row order grouped by top class and the per-class counts."""
+        order = torch.argsort(top, stable=True)
+        counts = torch.bincount(top, minlength=num_classes).tolist()
+        return order, counts
 
     # ------------------------------------------------------ per-expert forward
 
@@ -143,6 +165,20 @@ class _ClassConditionalBase(Calibrator):
             reg = reg + mu_reg * bias.square().mean()
         return reg
 
+    def _regularization_terms(
+        self, raw_b: torch.Tensor, raw_mu: torch.Tensor, num_classes: int
+    ) -> torch.Tensor:
+        """Mean regularisation over all experts (fallback per-expert loop)."""
+        reg_terms = []
+        for c in range(num_classes):
+            bp = self._positive(raw_b[c])
+            mup = self._positive(raw_mu[c])
+            affine_a, affine_b = self._logit_affine(num_classes, c, bp, mup)
+            reg_terms.append(
+                self._ms_regularization(affine_a, affine_b, self.lambda_reg, self.mu_reg)
+            )
+        return torch.stack(reg_terms).mean()
+
     # --------------------------------------------------------------- fit / map
 
     def _fit_core(self, z_flat: torch.Tensor, y_flat: torch.Tensor, num_classes: int) -> None:
@@ -158,19 +194,14 @@ class _ClassConditionalBase(Calibrator):
         assert self._raw_b is not None and self._raw_mu is not None
         raw_b = self._raw_b.clone().requires_grad_(True)
         raw_mu = self._raw_mu.clone().requires_grad_(True)
+        use_reg = self.lambda_reg > 0 or self.mu_reg > 0
 
         def loss_fn(raw_b: torch.Tensor = raw_b, raw_mu: torch.Tensor = raw_mu) -> torch.Tensor:
             logits = self._route(z_flat, num_classes, raw_b=raw_b, raw_mu=raw_mu)
             data_loss = F.cross_entropy(logits, y_flat)
-            reg_terms = []
-            for c in range(num_classes):
-                bp = self._positive(raw_b[c])
-                mup = self._positive(raw_mu[c])
-                affine_a, affine_b = self._logit_affine(num_classes, c, bp, mup)
-                reg_terms.append(
-                    self._ms_regularization(affine_a, affine_b, self.lambda_reg, self.mu_reg)
-                )
-            return data_loss + torch.stack(reg_terms).mean()
+            if not use_reg:
+                return data_loss
+            return data_loss + self._regularization_terms(raw_b, raw_mu, num_classes)
 
         val_fn = None
         if self._val is not None:
@@ -197,13 +228,31 @@ class _ClassConditionalBase(Calibrator):
     ) -> None:
         """Optimize each expert in its own loop, on only the voxels routed to it."""
         assert self._raw_b is not None and self._raw_mu is not None
+        use_reg = self.lambda_reg > 0 or self.mu_reg > 0
         top = torch.argmax(z_flat, dim=1)
-        for c in range(num_classes):
-            sel = top == c
-            if not bool(sel.any()):
+        order, counts = self._class_groups(top, num_classes)
+        val_order: torch.Tensor | None = None
+        val_counts: list[int] = [0] * num_classes
+        if self._val is not None:
+            z_val, y_val = self._val
+            val_top = torch.argmax(z_val, dim=1)
+            val_order, val_counts = self._class_groups(val_top, num_classes)
+        start = 0
+        val_start = 0
+        for c, count in enumerate(counts):
+            idx = order[start : start + count]
+            start += count
+            val_count = val_counts[c]
+            val_idx = (
+                val_order[val_start : val_start + val_count]
+                if val_order is not None and val_count > 0
+                else None
+            )
+            val_start += val_count
+            if count == 0:
                 continue
-            rows = z_flat[sel]
-            targets = y_flat[sel]
+            rows = z_flat.index_select(0, idx)
+            targets = y_flat.index_select(0, idx)
             b_c = self._raw_b[c].clone().requires_grad_(True)
             mu_c = self._raw_mu[c].clone().requires_grad_(True)
 
@@ -217,29 +266,31 @@ class _ClassConditionalBase(Calibrator):
                 bp = self._positive(b_c)
                 mup = self._positive(mu_c)
                 logits = self._expert_logits(rows, c, bp, mup)
+                data_loss = F.cross_entropy(logits, targets)
+                if not use_reg:
+                    return data_loss
                 affine_a, affine_b = self._logit_affine(num_classes, c, bp, mup)
-                return F.cross_entropy(logits, targets) + self._ms_regularization(
+                return data_loss + self._ms_regularization(
                     affine_a, affine_b, self.lambda_reg, self.mu_reg
                 )
 
             val_fn = None
-            if self._val is not None:
+            if self._val is not None and val_idx is not None:
                 z_val, y_val = self._val
-                val_sel = torch.argmax(z_val, dim=1) == c
-                if bool(val_sel.any()):
-                    val_rows, val_targets = z_val[val_sel], y_val[val_sel]
+                val_rows = z_val.index_select(0, val_idx)
+                val_targets = y_val.index_select(0, val_idx)
 
-                    def val_fn(
-                        b_c: torch.Tensor = b_c,
-                        mu_c: torch.Tensor = mu_c,
-                        c: int = c,
-                        val_rows: torch.Tensor = val_rows,
-                        val_targets: torch.Tensor = val_targets,
-                    ) -> torch.Tensor:
-                        val_logits = self._expert_logits(
-                            val_rows, c, self._positive(b_c), self._positive(mu_c)
-                        )
-                        return F.cross_entropy(val_logits, val_targets)
+                def val_fn(
+                    b_c: torch.Tensor = b_c,
+                    mu_c: torch.Tensor = mu_c,
+                    c: int = c,
+                    val_rows: torch.Tensor = val_rows,
+                    val_targets: torch.Tensor = val_targets,
+                ) -> torch.Tensor:
+                    val_logits = self._expert_logits(
+                        val_rows, c, self._positive(b_c), self._positive(mu_c)
+                    )
+                    return F.cross_entropy(val_logits, val_targets)
 
             minimize(
                 self.optimizer,
@@ -266,11 +317,14 @@ class _ClassConditionalBase(Calibrator):
         raw_mu = self._raw_mu if raw_mu is None else raw_mu
         assert raw_b is not None and raw_mu is not None
         top = torch.argmax(logp_flat, dim=1)
+        order, counts = self._class_groups(top, num_classes)
         out = torch.empty_like(logp_flat)
-        for c in range(num_classes):
-            idx = torch.nonzero(top == c, as_tuple=False).squeeze(1)
-            if idx.numel() == 0:
+        start = 0
+        for c, count in enumerate(counts):
+            if count == 0:
                 continue
+            idx = order[start : start + count]
+            start += count
             rows = logp_flat.index_select(0, idx)
             bp = self._positive(raw_b[c])
             mup = self._positive(raw_mu[c])
@@ -332,6 +386,22 @@ class ClassConditionalMatrixScaling(_ClassConditionalBase):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         return b_c, mu_c
 
+    def _regularization_terms(
+        self, raw_b: torch.Tensor, raw_mu: torch.Tensor, num_classes: int
+    ) -> torch.Tensor:
+        if self.lambda_reg == 0 and self.mu_reg == 0:
+            return raw_b.new_zeros(())
+        bp = self._positive(raw_b)
+        mup = self._positive(raw_mu)
+        reg = bp.new_zeros(())
+        c = int(num_classes)
+        if self.lambda_reg > 0 and c > 1:
+            off = ~torch.eye(c, dtype=torch.bool, device=bp.device)
+            reg = reg + self.lambda_reg * bp[..., off].square().mean()
+        if self.mu_reg > 0:
+            reg = reg + self.mu_reg * mup.square().mean()
+        return reg
+
 
 @register_calibrator("argmax_preserving_matrix_scaling")
 class ArgmaxPreservingMatrixScaling(_ClassConditionalBase):
@@ -368,18 +438,38 @@ class ArgmaxPreservingMatrixScaling(_ClassConditionalBase):
         c = int(num_classes)
         dtype, device = b_c.dtype, b_c.device
         comp = self._competitor_indices(c, device)[expert]
-        rows = torch.arange(c - 1, device=device)
-        d_mat = torch.zeros((c - 1, c), dtype=dtype, device=device)
-        d_mat[rows, expert] = 1.0
-        d_mat[rows, comp] = -1.0
-        s_mat = torch.zeros((c, c - 1), dtype=dtype, device=device)
-        s_mat[comp, rows] = 1.0
-        winner = F.one_hot(torch.tensor(expert, device=device), num_classes=c).to(dtype)
-        a_col = torch.ones((c, 1), dtype=dtype, device=device).matmul(
-            winner.unsqueeze(0)
-        ) - s_mat.matmul(b_c).matmul(d_mat)
-        bias = -s_mat.matmul(mu_c)
-        return a_col.t(), bias
+        a_mat = torch.zeros((c, c), dtype=dtype, device=device)
+        a_mat[expert, expert] = 1.0
+        a_mat[expert, comp] = 1.0 - b_c.sum(dim=1)
+        a_mat[comp[:, None], comp[None, :]] = b_c.t()
+        bias = torch.zeros(c, dtype=dtype, device=device)
+        bias[comp] = -mu_c
+        return a_mat, bias
+
+    def _regularization_terms(
+        self, raw_b: torch.Tensor, raw_mu: torch.Tensor, num_classes: int
+    ) -> torch.Tensor:
+        if self.lambda_reg == 0 and self.mu_reg == 0:
+            return raw_b.new_zeros(())
+        c = int(num_classes)
+        device = raw_b.device
+        bp = self._positive(raw_b)
+        mup = self._positive(raw_mu)
+        comp = self._competitor_indices(c, device)
+        experts = torch.arange(c, device=device)
+        a_mat = bp.new_zeros((c, c, c))
+        a_mat[experts[:, None, None], comp[:, :, None], comp[:, None, :]] = bp.transpose(1, 2)
+        a_mat[experts[:, None], experts[:, None], comp] = 1.0 - bp.sum(dim=2)
+        a_mat[experts, experts, experts] = 1.0
+        reg = bp.new_zeros(())
+        if self.lambda_reg > 0 and c > 1:
+            off = ~torch.eye(c, dtype=torch.bool, device=device)
+            reg = reg + self.lambda_reg * a_mat[:, off].square().mean()
+        if self.mu_reg > 0:
+            bias = bp.new_zeros((c, c))
+            bias[experts[:, None], comp] = -mup
+            reg = reg + self.mu_reg * bias.square().mean()
+        return reg
 
 
 @register_calibrator("order_preserving_matrix_scaling")
@@ -417,17 +507,38 @@ class OrderPreservingMatrixScaling(_ClassConditionalBase):
         self, num_classes: int, expert: int, b_c: torch.Tensor, mu_c: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         c = int(num_classes)
-        dtype, device = b_c.dtype, b_c.device
-        rows = torch.arange(c - 1, device=device)
-        d_mat = torch.zeros((c - 1, c), dtype=dtype, device=device)
-        d_mat[rows, rows] = 1.0
-        d_mat[rows, rows + 1] = -1.0
-        l_mat = torch.zeros((c, c - 1), dtype=dtype, device=device)
-        for j in range(1, c):
-            l_mat[j, :j] = 1.0
-        winner = F.one_hot(torch.tensor(0, device=device), num_classes=c).to(dtype)
-        a_mat = torch.ones((c, 1), dtype=dtype, device=device).matmul(
-            winner.unsqueeze(0)
-        ) - l_mat.matmul(b_c).matmul(d_mat)
-        bias = -l_mat.matmul(mu_c)
-        return a_mat.t(), bias
+        k = c - 1
+        l_mat = torch.cat([b_c.new_zeros((1, k)), b_c.cumsum(dim=0)], dim=0)
+        p_mat = b_c.new_zeros((c, c))
+        p_mat[:, :k] += l_mat
+        p_mat[:, 1:] -= l_mat
+        a_mat = -p_mat.t()
+        a_mat[0, :] += 1.0
+        bias = -torch.cat([mu_c.new_zeros(1), mu_c.cumsum(dim=0)], dim=0)
+        return a_mat, bias
+
+    def _regularization_terms(
+        self, raw_b: torch.Tensor, raw_mu: torch.Tensor, num_classes: int
+    ) -> torch.Tensor:
+        if self.lambda_reg == 0 and self.mu_reg == 0:
+            return raw_b.new_zeros(())
+        c = int(num_classes)
+        k = c - 1
+        device = raw_b.device
+        bp = self._positive(raw_b)
+        mup = self._positive(raw_mu)
+        cum = bp.cumsum(dim=1)
+        l_mat = torch.cat([bp.new_zeros((c, 1, k)), cum], dim=1)
+        p_mat = bp.new_zeros((c, c, c))
+        p_mat[:, :, :k] += l_mat
+        p_mat[:, :, 1:] -= l_mat
+        a_mat = -p_mat.transpose(1, 2)
+        a_mat[:, 0, :] += 1.0
+        reg = bp.new_zeros(())
+        if self.lambda_reg > 0 and c > 1:
+            off = ~torch.eye(c, dtype=torch.bool, device=device)
+            reg = reg + self.lambda_reg * a_mat[:, off].square().mean()
+        if self.mu_reg > 0:
+            bias = -torch.cat([mup.new_zeros((c, 1)), mup.cumsum(dim=1)], dim=1)
+            reg = reg + self.mu_reg * bias.square().mean()
+        return reg

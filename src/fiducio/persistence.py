@@ -222,6 +222,7 @@ def save_calibrator(calibrator: Calibrator, path: PathLike) -> None:
     path = os.path.normpath(os.fsdecode(os.fspath(path)))
     if os.path.isdir(path):
         raise ValueError(f"calibrator path is a directory: {path}")
+    config = calibrator.get_config()
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
@@ -231,7 +232,7 @@ def save_calibrator(calibrator: Calibrator, path: PathLike) -> None:
         "format_version": FORMAT_VERSION,
         "fiducio_version": _fiducio_version(),
         "calibrator_id": calibrator_id,
-        "config": calibrator.get_config(),
+        "config": config,
         "num_classes": calibrator.num_classes,
         "fitted": calibrator.is_fitted,
         "state": _to_cpu(calibrator._get_state()),

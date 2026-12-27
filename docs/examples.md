@@ -99,3 +99,22 @@ shown in the README and on the landing page. Needs `fiducio[plots]`.
 ```bash
 python examples/readme_figure.py
 ```
+
+## 7. Compare calibrators and audit segmentation effects
+
+[`examples/compare_and_audit.py`](https://github.com/fiducio-ai/Fiducio/blob/main/examples/compare_and_audit.py)
+compares candidate calibrators on the same calibration/validation split with
+`compare_calibrators` (returning a `ComparisonResult` of `ComparisonRow`s),
+then audits the selected calibrator with `segmentation_audit` (DSC delta and
+argmax flip rate) and `boundary_aware_ece`. Synthetic data; not a paper
+benchmark result.
+
+```bash
+python examples/compare_and_audit.py
+```
+
+## Notebook and integration guides
+
+- [SegFormer quickstart notebook (Colab)](https://colab.research.google.com/github/fiducio-ai/Fiducio/blob/main/notebooks/quickstart_segformer_colab.ipynb)
+- [nnU-Net v2 guide](guides/nnunet.md)
+- [MONAI guide](guides/monai.md)

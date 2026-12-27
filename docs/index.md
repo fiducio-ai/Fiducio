@@ -58,6 +58,22 @@ details, including binary isotonic calibration.
 
 ![Reliability before/after calibration](assets/reliability_before_after.png "Reliability diagrams before and after applying TemperatureScaling and CMSop")
 
+## Audit first
+
+```python
+import fiducio
+
+report = fiducio.diagnose(model, val_loader)
+print(report)  # class balance, calibration intervals, low-Dice classes/images
+```
+
+The v0.8.0 workflow runs end to end: `diagnose` -> `fit_loader` (bounded
+streaming fit; see `collect_voxel_sample`) or `compare_calibrators` ->
+`segmentation_audit` (DSC delta and flip rate) and `boundary_aware_ece` (alias
+`ba_ece`, default `n_bins=15`). See the [nnU-Net v2 guide](guides/nnunet.md),
+[MONAI guide](guides/monai.md) and
+[SegFormer Colab quickstart](https://colab.research.google.com/github/fiducio-ai/Fiducio/blob/main/notebooks/quickstart_segformer_colab.ipynb).
+
 ## A 30-second example
 
 ```python

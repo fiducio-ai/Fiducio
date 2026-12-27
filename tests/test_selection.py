@@ -853,6 +853,32 @@ def test_half_precision_probs_and_ignore_index_validation():
     )
     assert math.isfinite(res_255.rows[0].nll)
 
+    # Boolean ignore_index=True must not match integer ignore_index=1.
+    bool_cal = TemperatureScaling(device="cpu")
+    bool_cal.ignore_index = True
+    with pytest.raises(ValueError, match="ignore_index"):
+        compare_calibrators(
+            cal_z,
+            cal_y.clamp_max(2),
+            val_predictions=val_z,
+            val_targets=val_y.clamp_max(2),
+            calibrators={"TS": bool_cal},
+            ignore_index=1,
+        )
+
+    # compare_calibrators works under torch.inference_mode() on 2D soft targets.
+    with torch.inference_mode():
+        z_2d = torch.randn(32, 3)
+        y_2d = torch.softmax(torch.randn_like(z_2d), dim=1)
+        res_inf = compare_calibrators(
+            z_2d,
+            y_2d,
+            val_predictions=z_2d,
+            val_targets=y_2d,
+            calibrators={"VS": VectorScaling(max_iter=5, device="cpu")},
+        )
+    assert math.isfinite(res_inf.rows[0].nll)
+
 
 def test_rank_by_ba_ece_fails_fast_before_fitting():
     cal_z, cal_y = synthetic_logits((32, 3), seed=160)

@@ -172,8 +172,8 @@ once it collapses towards the uniform component.
 Translation-invariant means the output is unchanged when the same constant is
 added to every input logit of a voxel. Every calibrator exposes
 `decision_function` (calibrated logits, or log-probabilities for isotonic
-calibration). The nine parametric methods have a configurable `optimizer`
-(`"adam"` default, or `"lbfgs"`); `TemperatureScaling()` defaults to
+calibration). The nine parametric methods have a configurable `optimizer` (`"adam"` or
+`"lbfgs"`): eight default to `"adam"`, while `TemperatureScaling()` defaults to
 `optimizer="lbfgs"` when early stopping is unset, and to `"adam"` when
 `patience`/`lr_patience` is passed without an explicit `optimizer`. Isotonic
 fitting uses weighted PAVA instead.

@@ -114,7 +114,19 @@ def minimize(
 
     check_params()
     if optimizer == "lbfgs":
-        lbfgs = torch.optim.LBFGS(params, lr=lr, max_iter=max_iter, line_search_fn="strong_wolfe")
+        if params and params[0].dtype == torch.float64:
+            lbfgs = torch.optim.LBFGS(
+                params,
+                lr=lr,
+                max_iter=max_iter,
+                tolerance_grad=1e-12,
+                tolerance_change=1e-15,
+                line_search_fn="strong_wolfe",
+            )
+        else:
+            lbfgs = torch.optim.LBFGS(
+                params, lr=lr, max_iter=max_iter, line_search_fn="strong_wolfe"
+            )
 
         def closure() -> torch.Tensor:
             lbfgs.zero_grad()

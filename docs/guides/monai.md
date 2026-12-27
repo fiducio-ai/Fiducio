@@ -160,15 +160,10 @@ Load on the inference device with `map_location=device` when running on CUDA:
 
 ```python
 from monai.inferers import SlidingWindowInferer
-from monai.transforms import AsDiscreted, Compose
+from monai.transforms import Compose
 
 calibrator = load_calibrator("calibrator.pt", map_location=device)  # defaults to CPU
-post = Compose(
-    [
-        ApplyFiducioCalibratord(keys="pred", calibrator=calibrator),
-        AsDiscreted(keys="pred", argmax=True),
-    ]
-)
+post = Compose([ApplyFiducioCalibratord(keys="pred", calibrator=calibrator)])
 
 inferer = SlidingWindowInferer(roi_size=(96, 96, 96), sw_batch_size=4, overlap=0.5)
 with torch.no_grad():
@@ -178,9 +173,12 @@ result = post({"pred": logits.squeeze(0)})  # single volume (C, *spatial)
 calibrated_probs = result["pred"].cpu().numpy()
 ```
 
-If your pipeline keeps the batch dimension, pass `batched=True` instead and
-skip the `squeeze(0)`. Converting to NumPy preserves the input container type:
-a NumPy input returns NumPy, and a tensor input returns a tensor.
+Append `AsDiscreted(keys="pred", argmax=True)` if you want discrete class
+labels instead of probabilities (or write them to a separate key via
+`CopyItemsd` to keep both). If your pipeline keeps the batch dimension, pass
+`batched=True` instead and skip the `squeeze(0)`. Converting to NumPy preserves
+the input container type: a NumPy input returns NumPy, and a tensor input
+returns a tensor.
 
 ## 3. Diagnose and audit on held-out MONAI volumes
 
@@ -240,8 +238,9 @@ batch norm and sliding-window inference behave in evaluation mode. If your
 pipeline applies softmax inside the model (`UNet(..., softmax=True)`), fit with
 `input_type="probs"` and pass the model's probabilities directly instead of
 calling `F.softmax` again. `background_class=0` excludes the background from
-the reported mean Dice while still listing it in the per-class table; set it to
-`None` if background is not class 0. `flip_rate` is the fraction of valid
+the reported mean Dice while still listing it in the per-class table; pass
+your background class index, or `None` to include all classes in the mean
+Dice. `flip_rate` is the fraction of valid
 voxels whose argmax changed; `CMSap` and `CMSop` (or `TemperatureScaling`)
 should give `0.0` on a held-out test set, up to floating-point ties.
 

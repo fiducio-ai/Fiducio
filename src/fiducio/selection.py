@@ -650,7 +650,7 @@ def _resolve_candidates(
                     f"calibrator {name!r} has input_type={cal.input_type!r}, which does not match "
                     f"compare_calibrators(..., input_type={input_type!r})"
                 )
-            if cal.ignore_index != ignore_index:
+            if isinstance(cal.ignore_index, (bool, np.bool_)) or cal.ignore_index != ignore_index:
                 raise ValueError(
                     f"calibrator {name!r} has ignore_index={cal.ignore_index!r}, which does not "
                     f"match compare_calibrators(..., ignore_index={ignore_index!r})"

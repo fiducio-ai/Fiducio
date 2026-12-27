@@ -187,6 +187,10 @@ class Calibrator(ABC):
         )
         canonical = candidate._to_canonical(preds)
         z_flat, y_flat = flatten_valid(canonical, tgts, msk, candidate.ignore_index)
+        if z_flat.is_inference():
+            z_flat = z_flat.clone()
+        if y_flat.is_inference():
+            y_flat = y_flat.clone()
         if z_flat.shape[0] == 0:
             raise ValueError(
                 "no valid voxels to fit on (all positions are masked out or equal ignore_index)"
@@ -201,7 +205,7 @@ class Calibrator(ABC):
         finally:
             candidate._val = None
         candidate._fitted = True
-        self.__dict__.update(candidate.__dict__)
+        self._commit_candidate(candidate)
         return self
 
     @torch.inference_mode(False)
@@ -310,8 +314,22 @@ class Calibrator(ABC):
             )
         else:
             candidate.fit(sample.predictions, sample.targets)
-        self.__dict__.update(candidate.__dict__)
+        self._commit_candidate(candidate)
         return self
+
+    def _commit_candidate(self, candidate: Calibrator) -> None:
+        """Copy fitted state (including subclass ``__slots__``) onto ``self``."""
+        if hasattr(self, "__dict__") and hasattr(candidate, "__dict__"):
+            self.__dict__.update(candidate.__dict__)
+        for cls in type(self).__mro__:
+            slots = cls.__dict__.get("__slots__", ())
+            if isinstance(slots, str):
+                slots = (slots,)
+            for name in slots:
+                if name in {"__dict__", "__weakref__"}:
+                    continue
+                if hasattr(candidate, name):
+                    setattr(self, name, getattr(candidate, name))
 
     def transform(self, predictions: Any, mask: Any | None = None) -> torch.Tensor:
         """Apply calibration and return probabilities of the input shape.
@@ -533,6 +551,10 @@ class Calibrator(ABC):
             )
         validate_targets(preds, tgts, msk, num_classes=num_classes, ignore_index=self.ignore_index)
         z_val, y_val = flatten_valid(self._to_canonical(preds), tgts, msk, self.ignore_index)
+        if z_val.is_inference():
+            z_val = z_val.clone()
+        if y_val.is_inference():
+            y_val = y_val.clone()
         if z_val.shape[0] == 0:
             raise ValueError("no valid validation voxels (all masked out or equal ignore_index)")
         return z_val, y_val

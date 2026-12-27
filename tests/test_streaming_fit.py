@@ -743,3 +743,80 @@ def test_fit_loader_non_iterable_val_and_max_int64_seed_and_failed_fit_rollback(
     with pytest.raises(ValueError, match="requires val_predictions"):
         ts_default.fit(batch[0], batch[1])
     assert ts_default.optimizer == "lbfgs"
+
+    # Out-of-range seeds fail cleanly with ValueError before consuming loader.
+    for bad_seed in (-(1 << 63) - 1, 1 << 64):
+        with pytest.raises(ValueError, match="seed must lie"):
+            collect_voxel_sample(lambda x: x, spy_loader(), max_voxels=16, seed=bad_seed)
+    assert not consumed
+
+
+def test_half_precision_logits_with_float32_soft_targets_fit_loader():
+    soft_y = torch.full((2, 3, 4, 4), 1.0 / 3.0, dtype=torch.float32)
+    for dtype in (torch.bfloat16, torch.float16):
+        x_half = torch.randn(2, 3, 4, 4, dtype=dtype)
+        cal = TemperatureScaling(device="cpu").fit_loader(
+            lambda x: x, [(x_half, soft_y)], max_voxels=100, seed=0
+        )
+        assert cal.is_fitted and math.isfinite(cal.temperature)
+
+
+def test_fit_under_inference_mode_soft_targets_2d_and_channels_last():
+    from fiducio import VectorScaling
+
+    with torch.inference_mode():
+        z_2d = torch.randn(32, 3)
+        y_2d = torch.softmax(torch.randn_like(z_2d), dim=1)
+        vs_2d = VectorScaling(max_iter=5, device="cpu").fit(z_2d, y_2d)
+        assert vs_2d.is_fitted
+
+        z_cl = torch.randn(2, 3, 4, 4).to(memory_format=torch.channels_last)
+        y_cl = torch.softmax(torch.randn_like(z_cl), dim=1)
+        vs_cl = VectorScaling(max_iter=5, patience=3, device="cpu").fit(
+            z_cl, y_cl, val_predictions=z_cl, val_targets=y_cl
+        )
+        assert vs_cl.is_fitted
+
+
+def test_slotted_calibrator_subclass_commit():
+    from fiducio import Calibrator
+
+    class SlottedCalibrator(Calibrator):
+        __slots__ = ("scale",)
+        calibrator_id = "slotted_test_audit"
+
+        def __init__(self) -> None:
+            super().__init__(device="cpu")
+            self.scale: float | None = None
+
+        def _fit_core(self, z_flat: torch.Tensor, y_flat: torch.Tensor, num_classes: int) -> None:
+            self.scale = 2.0
+
+        def _map_logits(self, canonical: torch.Tensor) -> torch.Tensor:
+            assert self.scale is not None
+            return canonical * self.scale
+
+        def _get_state(self) -> dict[str, object]:
+            return {"scale": self.scale}
+
+        def _set_state(self, state: dict[str, object]) -> None:
+            self.scale = float(state["scale"]) if state["scale"] is not None else None  # type: ignore[arg-type]
+
+    z = torch.randn(2, 3, 4, 4)
+    y = torch.randint(0, 3, (2, 4, 4))
+    cal_fit = SlottedCalibrator().fit(z, y)
+    assert cal_fit.is_fitted and cal_fit.scale == 2.0
+    cal_loader = SlottedCalibrator().fit_loader(lambda x: x, [(z, y)], max_voxels=32, seed=0)
+    assert cal_loader.is_fitted and cal_loader.scale == 2.0
+
+
+def test_temperature_scaling_lbfgs_ultra_tiny_logits():
+    torch.manual_seed(0)
+    z_base = torch.randn(500, 4)
+    y = torch.multinomial(torch.softmax(z_base, dim=1), 1).squeeze(1)
+    z_tiny = z_base * 1e-6
+
+    ts = TemperatureScaling(device="cpu").fit(z_tiny, y)
+    assert ts.optimizer == "lbfgs"
+    assert abs(ts.temperature - 1e-6) < 5e-7
+    assert negative_log_likelihood(ts.transform(z_tiny), y) < math.log(4) - 0.1

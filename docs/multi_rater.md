@@ -66,7 +66,7 @@ optimization or early stopping and rejects validation data.
 For example, use MHR on both the calibration and validation splits:
 
 ```python
-from fiducio import TemperatureScaling
+from fiducio import TemperatureScaling, mean_human_response
 
 # p_* and a_* are probabilities and rater annotations from separate case splits.
 q_cal, mask_cal = mean_human_response(a_cal, num_classes=2)

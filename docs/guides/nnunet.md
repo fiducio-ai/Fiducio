@@ -32,9 +32,9 @@ from pathlib import Path
 
 # Each entry: (case_id, patient_id, probabilities.npz, labels.nii.gz)
 # Build these from your dataset manifest, not by splitting volume slices.
-cal_pairs = [...]
-val_pairs = [...]
-test_pairs = [...]
+cal_pairs: list[tuple[str, str, str, str]] = []  # populate from your manifest
+val_pairs: list[tuple[str, str, str, str]] = []  # populate from your manifest
+test_pairs: list[tuple[str, str, str, str]] = []  # populate from your manifest
 
 cal_patients = {patient for _, patient, _, _ in cal_pairs}
 val_patients = {patient for _, patient, _, _ in val_pairs}
@@ -282,7 +282,8 @@ ground-truth labels by default (`boundary_source="targets"`, `dilation=1`,
 average the audit fields; `flip_rate == 0.0` for a preserving calibrator means
 the argmax segmentation and Dice are unchanged on that case. `background_class=0`
 excludes background from the mean Dice while still showing it per class; pass
-`None` if your background is not class 0.
+your background class index, or `None` to include all classes in the mean
+Dice.
 
 ## 5. Save, reload and apply to new cases
 
@@ -332,7 +333,8 @@ That has two practical consequences:
   map `log(p)`. Very small probabilities may have underflowed or rounded to
   zero in the saved file, especially if exported in `float16`. Cast to `float32`
   and keep probabilities from the same export format at fit and inference.
-- Translation-invariant calibrators (`MSc`, `CDC`, `CMSap`, `CMSop`) are
+- Translation-invariant calibrators (`TS`, `ETS`, `MSc`, `DC`, `CDC`, `CMSap`,
+  `CMSop`) are
   invariant to adding a constant to every class logit. Once nnU-Net has applied
   softmax, the per-voxel logit shift is already unobservable: `input_type="probs"`
   works on `log(p)`, and a shift added before softmax produces identical

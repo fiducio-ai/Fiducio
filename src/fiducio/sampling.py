@@ -81,9 +81,12 @@ def _validate_seed(seed: int | None) -> int | None:
     if isinstance(seed, (bool, np.bool_)):
         raise ValueError("seed must be an integer or None")
     try:
-        return int(operator.index(seed))
+        resolved = int(operator.index(seed))
     except TypeError:
         raise ValueError("seed must be an integer or None") from None
+    if not -(1 << 63) <= resolved <= (1 << 64) - 1:
+        raise ValueError("seed must lie in [-2**63, 2**64 - 1]")
+    return resolved
 
 
 def _validate_sampling_args(
@@ -288,9 +291,9 @@ def _merge_into_reservoir(
     prev_sel = top_idx[from_prev]
     new_local = top_idx[~from_prev] - n_prev
 
-    out_preds = torch.empty((cap, prev_preds.shape[1]), dtype=torch.float32)
+    out_preds = torch.empty((cap, prev_preds.shape[1]), dtype=torch.float32, device="cpu")
     out_tgts_shape = (cap,) if prev_tgts.ndim == 1 else (cap, prev_tgts.shape[1])
-    out_tgts = torch.empty(out_tgts_shape, dtype=tgt_dtype)
+    out_tgts = torch.empty(out_tgts_shape, dtype=tgt_dtype, device="cpu")
 
     if prev_sel.numel() > 0:
         out_preds[from_prev] = prev_preds[prev_sel]
@@ -444,11 +447,16 @@ def collect_voxel_sample(
 
         renorm_preds = input_type == "probs" and xb.dtype in (torch.float16, torch.bfloat16)
         renorm_tgts = (
-            batch_is_soft and y_b.ndim == 2 and yb.dtype in (torch.float16, torch.bfloat16)
+            batch_is_soft
+            and y_b.ndim == 2
+            and (
+                yb.dtype in (torch.float16, torch.bfloat16)
+                or y_b.dtype in (torch.float16, torch.bfloat16)
+            )
         )
         n_seen += n_batch
         tgt_dtype = torch.float32 if batch_is_soft else torch.long
-        keys_b = torch.rand((n_batch,), generator=gen, dtype=torch.float64)
+        keys_b = torch.rand((n_batch,), generator=gen, dtype=torch.float64, device="cpu")
 
         if resolved_strategy == "uniform":
             uniform_res = _merge_into_reservoir(

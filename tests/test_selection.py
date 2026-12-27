@@ -599,8 +599,10 @@ def test_summary_str_and_to_dict_json_roundtrip():
     assert str(res) == text
     assert "uncalibrated" in text
     assert f"* {res.best_name}" in text
-    for col in ("NLL", "ECE", "BA-ECE", "Brier", "Dice", "ΔDice", "Flip %", "Fit (s)"):
+    for col in ("NLL", "ECE", "BA-ECE", "Brier", "Dice", "Delta Dice", "Flip %", "Fit (s)"):
         assert col in text
+    assert text.encode("ascii")
+    assert text.encode("cp1252")
 
     payload = res.to_dict()
     encoded = json.dumps(payload, allow_nan=False)

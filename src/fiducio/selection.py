@@ -164,7 +164,7 @@ class ComparisonResult:
             "BA-ECE",
             "Brier",
             "Dice",
-            "ΔDice",
+            "Delta Dice",
             "Flip %",
             "Fit (s)",
         ]

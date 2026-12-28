@@ -110,6 +110,8 @@ Set `independent_experts=True` to fit each expert in its own optimization loop,
 using only the voxels routed to it. This avoids an expert with few routed voxels
 being drowned out by the joint loss, at the cost of `C` times the optimizer work
 (one full `max_iter`-step fit per class instead of one shared fit).
+`independent_experts` must be a real `bool`; other values raise `ValueError`
+at construction and when loading a saved calibrator.
 
 The preserving variants (`ArgmaxPreservingMatrixScaling`,
 `OrderPreservingMatrixScaling`) also accept `init_alpha` (default `1.0`) and

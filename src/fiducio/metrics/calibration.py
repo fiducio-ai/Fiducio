@@ -21,6 +21,7 @@ import torch
 from ..utils import (
     safe_log,
     to_tensor,
+    validate_ignore_index,
     validate_predictions,
     validate_targets,
 )
@@ -45,6 +46,7 @@ def _voxels(
     p = to_tensor(probs).detach()
     if not p.is_floating_point():
         p = p.float()
+    ignore_index = validate_ignore_index(ignore_index)
     m = None if mask is None else to_tensor(mask, device=p.device).bool()
     y = prepare_targets(p, targets)
     soft = y.shape == p.shape

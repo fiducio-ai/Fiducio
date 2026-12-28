@@ -10,7 +10,6 @@ priority-reservoir sampling (uniform or class-stratified).
 
 from __future__ import annotations
 
-import numbers
 import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -20,7 +19,13 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .utils import flatten_valid, to_tensor, validate_predictions, validate_targets
+from .utils import (
+    flatten_valid,
+    to_tensor,
+    validate_ignore_index,
+    validate_predictions,
+    validate_targets,
+)
 from .utils.tensors import prepare_targets, validation_positions
 
 __all__ = ["VoxelSample", "collect_voxel_sample"]
@@ -103,9 +108,8 @@ def _validate_sampling_args(
     resolved_seed = _validate_seed(seed)
     if not isinstance(input_type, str) or input_type not in {"logits", "probs"}:
         raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")
-    if isinstance(ignore_index, (bool, np.bool_)) or not isinstance(ignore_index, numbers.Integral):
-        raise TypeError(f"ignore_index must be an int, got {ignore_index!r}")
-    return resolved_max, strategy, resolved_seed, int(ignore_index)
+    resolved_ignore = validate_ignore_index(ignore_index)
+    return resolved_max, strategy, resolved_seed, resolved_ignore
 
 
 def _validate_model_and_loader(model: Any, loader: Any, loader_name: str = "loader") -> None:

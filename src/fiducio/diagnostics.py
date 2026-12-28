@@ -28,7 +28,7 @@ from .metrics.calibration import (
     negative_log_likelihood,
 )
 from .plots import _draw_reliability, _require_matplotlib
-from .utils import to_tensor, validate_predictions, validate_targets
+from .utils import to_tensor, validate_ignore_index, validate_predictions, validate_targets
 from .utils.tensors import prepare_targets, validation_positions
 
 __all__ = ["BoundaryStats", "ClassStats", "FailureStats", "ReliabilityReport", "diagnose"]
@@ -589,9 +589,7 @@ def diagnose(
     (``O(n_images * C * n_bins)``), not the voxels. Classes absent from both labels and
     prediction have an undefined Dice and are never counted as failures.
     """
-    if isinstance(ignore_index, bool) or not isinstance(ignore_index, numbers.Integral):
-        raise TypeError(f"ignore_index must be an int, got {ignore_index!r}")
-    ignore_index = int(ignore_index)
+    ignore_index = validate_ignore_index(ignore_index)
     if input_type not in ("logits", "probs"):
         raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")
     if isinstance(n_bins, bool) or not isinstance(n_bins, numbers.Integral) or n_bins < 1:
@@ -608,6 +606,8 @@ def diagnose(
     if isinstance(seed, bool) or not isinstance(seed, numbers.Integral):
         raise ValueError("seed must be an integer")
     seed = int(seed)
+    if not -(1 << 63) <= seed <= (1 << 64) - 1:
+        raise ValueError("seed must lie in [-2**63, 2**64 - 1]")
     if (
         isinstance(min_class_fraction, bool)
         or not isinstance(min_class_fraction, numbers.Real)
@@ -632,11 +632,17 @@ def diagnose(
         if mask is not None:
             raise ValueError("with a model and DataLoader, pass each mask in the batch")
         model = logits
+        try:
+            batches = iter(labels)
+        except TypeError as exc:
+            raise ValueError(
+                "labels must be a DataLoader when logits is a torch.nn.Module"
+            ) from exc
         if device is None:
             first_param = next(iter(model.parameters()), None)
             device = first_param.device if first_param is not None else torch.device("cpu")
         batch_device = torch.device(device)
-        for batch in labels:
+        for batch in batches:
             try:
                 items = list(batch)
             except TypeError as exc:
@@ -655,6 +661,8 @@ def diagnose(
             if not torch.is_tensor(output):
                 raise TypeError("the model must return a tensor of shape (B, C, *spatial)")
             xb = output.detach()
+            if xb.is_complex():
+                raise TypeError(f"complex tensors are not supported; got dtype {xb.dtype}")
             if not xb.is_floating_point():
                 xb = xb.float()
             if xb.ndim < 3:

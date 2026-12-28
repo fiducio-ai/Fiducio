@@ -82,7 +82,9 @@ Two complementary ways to exclude voxels from fitting:
 
 - **`mask`** — a boolean tensor; only `True` positions are used.
 - **`ignore_index`** — any label equal to this value is dropped (default
-  `-100`, matching PyTorch's cross-entropy convention).
+  `-100`, matching PyTorch's cross-entropy convention). It must be an integer
+  representable as `int64`: booleans, non-integral numbers, strings and
+  out-of-range integers raise `TypeError` or `ValueError`.
 
 In `transform`, masked positions are zero across all classes. Pass the same mask
 to metrics, since those zero vectors are not probability distributions.

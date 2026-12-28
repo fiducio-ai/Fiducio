@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import dataclasses
 import math
-import numbers
 import operator
 import time
 from collections.abc import Mapping, Sequence
@@ -36,7 +35,7 @@ from .calibrators import (
 from .metrics import boundary_aware_ece
 from .metrics.calibration import brier_score, negative_log_likelihood, reliability_curve
 from .utils import resolve_device, to_tensor, validate_predictions, validate_targets
-from .utils.tensors import prepare_targets, validation_positions
+from .utils.tensors import prepare_targets, validate_ignore_index, validation_positions
 
 __all__ = ["ComparisonRow", "ComparisonResult", "compare_calibrators"]
 
@@ -360,9 +359,7 @@ def compare_calibrators(
     """
     if not isinstance(input_type, str) or input_type not in ("logits", "probs"):
         raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")
-    if isinstance(ignore_index, bool) or not isinstance(ignore_index, numbers.Integral):
-        raise TypeError(f"ignore_index must be an int, got {ignore_index!r}")
-    ignore_index = int(ignore_index)
+    ignore_index = validate_ignore_index(ignore_index)
     n_bins_int = _validate_n_bins(n_bins)
     if not isinstance(rank_by, str) or rank_by not in _VALID_METRICS:
         raise ValueError(f"rank_by must be one of {_VALID_METRICS}, got {rank_by!r}")

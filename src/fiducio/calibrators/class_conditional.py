@@ -80,7 +80,9 @@ class _ClassConditionalBase(Calibrator):
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
         self.lambda_reg = positive_finite(lambda_reg, "lambda_reg", allow_zero=True)
         self.mu_reg = positive_finite(mu_reg, "mu_reg", allow_zero=True)
-        self.independent_experts = bool(independent_experts)
+        if not isinstance(independent_experts, bool):
+            raise ValueError("independent_experts must be a bool")
+        self.independent_experts = independent_experts
         self.init_alpha = positive_finite(init_alpha, "init_alpha")
         self.init_floor = positive_finite(init_floor, "init_floor")
         self._raw_b: torch.Tensor | None = None  # (C, K, K) or (C, C, C)

@@ -14,6 +14,7 @@ from .tensors import (
     safe_log,
     to_tensor,
     two_channel_from_binary,
+    validate_ignore_index,
     validate_predictions,
     validate_targets,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "safe_log",
     "to_tensor",
     "two_channel_from_binary",
+    "validate_ignore_index",
     "validate_predictions",
     "validate_targets",
 ]

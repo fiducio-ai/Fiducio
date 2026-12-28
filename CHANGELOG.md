@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Strict `ignore_index` validation**: calibrators, metrics, `diagnose`,
+  `compare_calibrators`, `collect_voxel_sample`, `boundary_mask` and
+  `mean_human_response` now reject booleans, non-integers and values outside
+  the int64 range with `TypeError`/`ValueError` instead of coercing or raising
+  a low-level `OverflowError`.
+- **Strict `independent_experts` validation**: CDC/CMSap/CMSop require a real
+  `bool` at construction and when loading checkpoints; malformed saved configs
+  now raise `ValueError` instead of leaking a tensor truth-value `RuntimeError`.
+- **`diagnose` argument/model validation**: seed range is validated even with
+  bootstrap disabled (`n_boot=0`), complex model outputs raise `TypeError`
+  instead of a warning-and-cast, and a non-iterable loader raises a clear
+  `ValueError`.
+- **`two_channel_from_binary(..., input_type="probs")`**: validates finite
+  probabilities in `[0, 1]`.
+- **Unhashable `input_type`**: calibrator construction and validation raise
+  `ValueError` rather than `TypeError`.
+- **Refit state cleanup**: `_commit_candidate` clears stale instance
+  attributes and `__slots__` values deleted during fitting.
+
 ### Docs
 
 - **Benchmark refreshed on Fiducio 0.8.1**: reran every benchmark axis at

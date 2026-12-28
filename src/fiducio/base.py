@@ -20,6 +20,7 @@ from .utils import (
     resolve_device,
     safe_log,
     to_tensor,
+    validate_ignore_index,
     validate_predictions,
     validate_targets,
 )
@@ -97,10 +98,10 @@ class Calibrator(ABC):
         ignore_index: int = -100,
         device: DeviceLike | None = None,
     ) -> None:
-        if input_type not in {"logits", "probs"}:
+        if not isinstance(input_type, str) or input_type not in {"logits", "probs"}:
             raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")
         self.input_type = input_type
-        self.ignore_index = int(ignore_index)
+        self.ignore_index = validate_ignore_index(ignore_index)
         self.device = resolve_device(device)
         self._num_classes: int | None = None
         self._fitted: bool = False
@@ -320,6 +321,7 @@ class Calibrator(ABC):
     def _commit_candidate(self, candidate: Calibrator) -> None:
         """Copy fitted state (including subclass ``__slots__``) onto ``self``."""
         if hasattr(self, "__dict__") and hasattr(candidate, "__dict__"):
+            self.__dict__.clear()
             self.__dict__.update(candidate.__dict__)
         for cls in type(self).__mro__:
             slots = cls.__dict__.get("__slots__", ())
@@ -330,6 +332,8 @@ class Calibrator(ABC):
                     continue
                 if hasattr(candidate, name):
                     setattr(self, name, getattr(candidate, name))
+                elif hasattr(self, name):
+                    delattr(self, name)
 
     def transform(self, predictions: Any, mask: Any | None = None) -> torch.Tensor:
         """Apply calibration and return probabilities of the input shape.
@@ -503,9 +507,9 @@ class Calibrator(ABC):
 
     def _validate_hyperparameters(self) -> None:
         """Validate mutable constructor attributes before fit/config/save."""
-        if self.input_type not in {"logits", "probs"}:
+        if not isinstance(self.input_type, str) or self.input_type not in {"logits", "probs"}:
             raise ValueError(f"input_type must be 'logits' or 'probs', got {self.input_type!r}")
-        self.ignore_index = int(self.ignore_index)
+        self.ignore_index = validate_ignore_index(self.ignore_index)
         self._refresh_stopping()
 
     def _prepare_validation(

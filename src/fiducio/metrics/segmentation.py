@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from ..utils import to_tensor, validate_predictions
+from ..utils import to_tensor, validate_ignore_index, validate_predictions
 from ..utils.tensors import integer_targets
 from .calibration import (
     _binned_curve,
@@ -64,9 +64,7 @@ def _validate_boundary_source(boundary_source: Any) -> str:
 
 
 def _validate_ignore_index(ignore_index: Any) -> int:
-    if isinstance(ignore_index, (bool, np.bool_)) or not isinstance(ignore_index, numbers.Integral):
-        raise TypeError(f"ignore_index must be an int, got {ignore_index!r}")
-    return int(ignore_index)
+    return validate_ignore_index(ignore_index)
 
 
 def _validate_background_class(background_class: Any, num_classes: int) -> int | None:

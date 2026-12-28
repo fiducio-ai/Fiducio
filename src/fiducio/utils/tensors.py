@@ -84,6 +84,18 @@ def safe_log(probs: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
     return torch.log(probs.clamp_min(eps))
 
 
+def validate_ignore_index(ignore_index: object) -> int:
+    """Validate a hard-label ``ignore_index`` as an int64-representable integer."""
+    if isinstance(ignore_index, (bool, np.bool_)) or not isinstance(
+        ignore_index, numbers.Integral
+    ):
+        raise TypeError(f"ignore_index must be an int, got {ignore_index!r}")
+    value = int(ignore_index)
+    if not -(1 << 63) <= value <= (1 << 63) - 1:
+        raise ValueError("ignore_index must be representable as int64")
+    return value
+
+
 def positive_finite(value: float, name: str, *, allow_zero: bool = False) -> float:
     """Validate a scalar hyperparameter before constructing tensors."""
     if isinstance(value, (bool, np.bool_)):
@@ -159,6 +171,7 @@ def mean_human_response(
         classes = -1
     if classes < 2:
         raise ValueError("num_classes must be an integer >= 2")
+    ignore_index = validate_ignore_index(ignore_index)
     a = to_tensor(annotations).detach()
     if a.ndim < 2:
         raise ValueError("annotations must have shape (B, R, *spatial)")
@@ -182,6 +195,7 @@ def _valid_label_positions(
     targets: torch.Tensor, mask: torch.Tensor | None, ignore_index: int
 ) -> torch.Tensor:
     """Positions with a real label and, when given, a ``True`` mask value."""
+    ignore_index = validate_ignore_index(ignore_index)
     valid = targets != ignore_index
     if mask is not None:
         valid = valid & mask.to(torch.bool)
@@ -330,6 +344,7 @@ def validate_targets(
     ignore_index: int,
 ) -> None:
     """Validate hard labels or soft class distributions against predictions."""
+    ignore_index = validate_ignore_index(ignore_index)
     if not torch.is_tensor(targets):
         raise TypeError("targets must be a torch.Tensor")
     if targets.shape == predictions.shape:
@@ -446,5 +461,12 @@ def two_channel_from_binary(scores: ArrayLike, *, input_type: str = "logits") ->
     if input_type == "logits":
         return torch.cat([torch.zeros_like(x), x], dim=1)
     if input_type == "probs":
+        if not bool(torch.isfinite(x).all()):
+            raise ValueError("scores contain non-finite values (nan/inf)")
+        if bool((x < 0.0).any()) or bool((x > 1.0).any()):
+            raise ValueError(
+                "input_type='probs' but scores fall outside [0, 1]; "
+                "pass input_type='logits' for unnormalised sigmoid logits"
+            )
         return torch.cat([1.0 - x, x], dim=1)
     raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")

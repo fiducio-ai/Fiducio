@@ -52,28 +52,28 @@ to peak RSS. netcal and dirichletcal are numpy/JAX and stay on the host CPU, so 
 CUDA run only makes the two torch libraries comparable to themselves: a GPU row is
 not comparable with a CPU row from a different device. Install a CUDA build of torch
 (and matching torchvision) after the requirements install above, replacing its CPU
-wheels. For example: `pip install --force-reinstall torch torchvision --index-url
-https://download.pytorch.org/whl/cu132`.
+wheels. For example: `pip install --force-reinstall torch==2.15.0 torchvision==0.29.2
+--index-url https://download.pytorch.org/whl/cu132`.
 
-On the eight-core machine used for the committed run, the five commands take
-about 30–40 minutes.
+On the 12-core (24 logical CPU) machine used for the committed run, the five CPU
+commands take about 15–20 minutes; the CUDA scaling command adds about 3–4 minutes.
 
 ## Outputs
 
 - `results/calibration.csv` — one row per scenario, class count, seed and method.
   It records the scenario, `C`, seed, calibration split size, rare-class
-  prevalence, CPU model, core count, torch thread count, torch version, method,
-  library, dtype, library version, fit time, NLL/ECE/ACE/Brier/last-class ECE,
-  the independent cross-check scores, argmax agreement and the traceback if a
-  method failed.
+  prevalence, CPU model, logical CPU count, torch thread count, torch version,
+  source commit (`git_sha`), method, library, dtype, library version, fit time,
+  NLL/ECE/ACE/Brier/last-class ECE, the independent cross-check scores, argmax
+  agreement and the sanitized traceback if a method failed.
 - `results/scaling.csv` — one row per method and voxel count, with library
-  version, repetitions, hardware, `device` (`cpu` or `cuda`), `status` (`ok`,
-  `timeout`, `oom`, `error`), median fit and transform times, peak RSS and, for
-  torch rows on a CUDA run, peak VRAM. `n` is the number of voxels actually
-  measured (the `--sizes` value, exact at any size); fit seconds cover `fit`
-  only, after a warm-up fit, with the process start and imports outside the
-  timer.
-- `results/scaling-gpu.csv` — the same rows for the committed RTX 3090 run
+  version, repetitions, hardware (including logical CPU count and source
+  commit), `device` (`cpu` or `cuda`), `status` (`ok`, `timeout`, `oom`,
+  `error`), median fit and transform times, peak RSS and, for torch rows on a
+  CUDA run, peak VRAM. `n` is the number of voxels actually measured (the
+  `--sizes` value, exact at any size); fit seconds cover `fit` only, after a
+  warm-up fit, with the process start and imports outside the timer.
+- `results/scaling-gpu.csv` — the same rows for the committed RTX A4500 run
   (`scaling --device cuda`). `report` adds it as a separate GPU table when the
   file is present; its CPU rows are not comparable with the CPU table.
 - `results/downstream.csv` — one row per scenario, seed and Fiducio method, with
@@ -82,7 +82,8 @@ about 30–40 minutes.
   identity to obtain Δ Dice.
 - `results/robustness.csv` — one row per case, seed and method, always present,
   with `status` (`ok`, `timeout`, `oom`, `error`), NLL/ECE when successful and
-  the traceback when not.
+  the sanitized traceback when not. Tracebacks replace local environment,
+  Python, repository and home paths with `<env>`, `<python>`, `<repo>` and `~`.
 - `docs/benchmark.md` — the generated page. It is committed, so a run that
   changes the CSVs shows up as a diff; edit `run.py` (including `FEATURES`), not
   the page.

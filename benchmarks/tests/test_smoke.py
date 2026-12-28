@@ -22,6 +22,29 @@ def rows_of(path):
         return list(csv.DictReader(handle))
 
 
+def render_report(tmp_path, monkeypatch, mutate=None, include_gpu=True):
+    """Render the report from copied results after ``mutate(name, frame)`` edits."""
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    source = Path(__file__).parents[1] / "results"
+    results = tmp_path / "benchmarks" / "results"
+    results.mkdir(parents=True)
+    names = ["calibration", "downstream", "robustness", "scaling"]
+    if include_gpu:
+        names.append("scaling-gpu")
+    for name in names:
+        frame = pd.read_csv(source / f"{name}.csv")
+        if mutate is not None:
+            mutate(name, frame)
+        frame.to_csv(results / f"{name}.csv", index=False)
+    monkeypatch.setattr(run, "HERE", tmp_path / "benchmarks")
+    monkeypatch.setattr(run.plots, "draw_all", lambda *_: None)
+    out = tmp_path / "benchmark.md"
+    run.report(argparse.Namespace(out=out))
+    return out.read_text()
+
+
 def test_temperature_scaling_recovers_oracle_temperature():
     z, y, _ = data.simulate("over", 4, 1, 200_000, 0, jitter=0.0)
     m = adapters.Fiducio(4)
@@ -183,7 +206,6 @@ def test_report_renders_scaling_failures_without_graphs(tmp_path, monkeypatch):
     assert "No successful scaling rows; graphs omitted." in report
     assert "tradeoff-light.png" not in report
     assert "scaling-light.png" not in report
-    assert "Fiducio is therefore not the fastest fitter" not in report
     assert "timeout" in report and "error" in report
 
     with (results / "scaling.csv").open("w", newline="") as f:
@@ -219,6 +241,152 @@ def test_report_omits_gpu_graph_when_cuda_rows_fail(tmp_path, monkeypatch):
     report = out.read_text()
     assert "No successful CUDA rows; graph omitted." in report
     assert "scaling-gpu-light.png" not in report
+
+
+def test_report_header_reports_logical_cpus_axis_threads_and_commit(tmp_path, monkeypatch):
+    def mutate(name, frame):
+        frame["logical_cpus"] = 11
+        frame["threads"] = 3 if name.startswith("scaling") else 7
+        frame["git_sha"] = "abcdef1234567890"
+
+    report = render_report(tmp_path, monkeypatch, mutate)
+    assert "11 logical CPUs" in report
+    assert "24 cores" not in report
+    assert "torch threads per axis: calibration 7, downstream 7, robustness 7, scaling 3" in report
+    assert "scaling (GPU) 3" in report
+    assert "source commit `abcdef1`" in report
+
+
+def test_report_scaling_prose_mentions_failures_and_conditions_memory(tmp_path, monkeypatch):
+    def mutate(name, frame):
+        if name != "scaling":
+            return
+        mask = (frame.n == frame.n.max()) & (frame.method == "dirichletcal DC")
+        frame.loc[mask, "status"] = "timeout"
+        for column in ("fit_s", "transform_s", "peak_rss_mb"):
+            frame.loc[mask, column] = float("nan")
+
+    report = render_report(tmp_path, monkeypatch, mutate, include_gpu=False)
+    assert "Failed at 1,000,000 voxels: dirichletcal DC (timeout)." in report
+    assert "far below dirichletcal" not in report
+    assert "At 1,000,000 voxels Fiducio's calibrators take" in report
+
+
+def test_report_scaling_prose_ignores_unlabelled_identity_success(tmp_path, monkeypatch):
+    def mutate(name, frame):
+        if name != "scaling":
+            return
+        mask = (frame.n == frame.n.max()) & (frame.method != "identity")
+        frame.loc[mask, "status"] = "error"
+        for column in ("fit_s", "transform_s", "peak_rss_mb"):
+            frame.loc[mask, column] = float("nan")
+
+    report = render_report(tmp_path / "partial", monkeypatch, mutate, include_gpu=False)
+    assert "At 100,000 voxels Fiducio's calibrators take" in report
+    assert "At 1,000,000 voxels " not in report
+
+    def only_largest(name, frame):
+        if name != "scaling":
+            return
+        frame.drop(frame.index[frame.n != frame.n.max()], inplace=True)
+        mask = frame.method != "identity"
+        frame.loc[mask, "status"] = "error"
+        for column in ("fit_s", "transform_s", "peak_rss_mb"):
+            frame.loc[mask, column] = float("nan")
+
+    report = render_report(tmp_path / "identity", monkeypatch, only_largest, include_gpu=False)
+    assert "No successful scaling rows; graphs omitted." in report
+    assert "At 1,000,000 voxels" not in report
+
+
+def test_report_scaling_prose_single_successful_method(tmp_path, monkeypatch):
+    def mutate(name, frame):
+        if name != "scaling":
+            return
+        mask = (
+            (frame.n == frame.n.max())
+            & (frame.method != "fiducio VS")
+            & (frame.method != "identity")
+        )
+        frame.loc[mask, "status"] = "error"
+        for column in ("fit_s", "transform_s", "peak_rss_mb"):
+            frame.loc[mask, column] = float("nan")
+
+    report = render_report(tmp_path, monkeypatch, mutate, include_gpu=False)
+    assert "Fiducio's vector scaling takes" in report
+    sentence = next(
+        line for line in report.splitlines() if "Fiducio's vector scaling takes" in line
+    )
+    assert "–" not in sentence
+    assert "Failed at 1,000,000 voxels:" in report
+
+
+def test_report_scaling_alt_text_uses_actual_sizes(tmp_path, monkeypatch):
+    def mutate(name, frame):
+        if name != "scaling":
+            return
+        frame.drop(frame.index[frame.n != frame.n.min()], inplace=True)
+        frame["n"] = 2000
+
+    report = render_report(tmp_path, monkeypatch, mutate, include_gpu=False)
+    assert "Fit time against peak memory at 2,000 voxels" in report
+    assert "Fit time and peak memory at 2,000 voxels" in report
+    assert "one million" not in report
+
+
+def test_report_gpu_section_states_vram_tradeoff(tmp_path, monkeypatch):
+    report = render_report(tmp_path, monkeypatch)
+    assert "MB VRAM against" in report
+    assert "faster fit uses more GPU memory" in report
+
+
+def test_tradeoff_plot_labels_every_point_without_overlap(tmp_path, monkeypatch):
+    pytest.importorskip("pandas")
+    import pandas as pd
+    import plots
+
+    frame = pd.read_csv(Path(__file__).parents[1] / "results/scaling.csv")
+    frame = frame[(frame.status == "ok") & (frame.method != "identity")]
+    figs = []
+    monkeypatch.setattr(plots.plt, "close", lambda fig=None: figs.append(fig))
+    path = tmp_path / "tradeoff-light.png"
+    plots.tradeoff(frame, "light", path)
+    assert path.stat().st_size > 10_000
+    fig = figs[-1]
+    ax = fig.axes[0]
+    labels = [text.get_text() for text in ax.texts]
+    assert sorted(labels) == ["DC", "DC", "MS", "MS", "TS", "TS", "TS", "VS", "VS"]
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    boxes = [text.get_window_extent(renderer) for text in ax.texts]
+    for i, box in enumerate(boxes):
+        for other in boxes[i + 1 :]:
+            assert not box.overlaps(other)
+    assert {text.get_text() for text in fig.legends[-1].get_texts()} == {
+        "fiducio",
+        "netcal",
+        "torch-uncertainty",
+        "dirichletcal",
+    }
+
+
+def test_clean_traceback_sanitizes_local_paths(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    monkeypatch.setattr(run, "HERE", repo / "benchmarks")
+    monkeypatch.setattr(run.sys, "prefix", str(tmp_path / "env"))
+    monkeypatch.setattr(run.sys, "base_prefix", str(tmp_path / "python"))
+    text = (
+        f'File "{repo}/benchmarks/run.py", line 1\n'
+        f'File "{tmp_path / "env"}/lib/x.py", line 2\n'
+        f'File "{tmp_path / "python"}/lib/y.py", line 3\n'
+        f'File "{Path.home()}/z.py", line 4\n'
+    )
+    assert run._clean_traceback(text) == (
+        'File "<repo>/benchmarks/run.py", line 1\n'
+        'File "<env>/lib/x.py", line 2\n'
+        'File "<python>/lib/y.py", line 3\n'
+        'File "~/z.py", line 4\n'
+    )
 
 
 def test_downstream_rows_parseable(tmp_path):

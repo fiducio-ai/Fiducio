@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs
+
+- **Benchmark refreshed on Fiducio 0.8.1**: reran every benchmark axis at
+  source commit `2120816` (commit and logical CPU count are now recorded in
+  every CSV) on the pinned competitor versions, with CPU timings on Ryzen
+  Threadripper PRO 5945WX (24 logical CPUs; 12 torch threads on calibration,
+  downstream and robustness, 4 on scaling) and GPU timings on RTX A4500, updated
+  the committed CSVs, figures and `docs/benchmark.md`, and removed the stale
+  Fiducio 0.4.0 timing caveat. Temperature scaling now matches netcal's 1M-voxel
+  fit time on CPU (0.48 s against 0.49 s), handles saturated logits in the
+  robustness axis, and fits 1M voxels on GPU in 0.04 s against 5.44 s for
+  torch-uncertainty TS, at the cost of 228.9 MB peak VRAM against 71.0 MB (and
+  126.5 MB for Fiducio 0.4.0).
+- **Benchmark report and figures**: the tradeoff scatter labels every method
+  with collision-aware placement and a library legend; the report prints
+  logical CPUs, per-axis torch thread counts and the source commit, derives
+  scaling prose and figure alt text from the CSVs (including partial failures
+  and single-size runs), conditions the dirichletcal memory comparison on
+  successful rows, states the GPU temperature-scaling VRAM tradeoff, and
+  sanitizes local paths in tracebacks. Tests cover the report edge cases, point
+  labels and path cleanup.
+
 ## [0.8.1] - 2026-12-28
 
 ### Fixed

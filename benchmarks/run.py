@@ -7,7 +7,8 @@
     python run.py report [--out ../docs/benchmark.md]
 
 Competitors are installed from ``requirements.txt`` (not an extra of the package: their
-Python ranges do not fit Fiducio's). A method that fails is recorded with its full traceback.
+Python ranges do not fit Fiducio's). A method that fails is recorded with its traceback,
+with local absolute paths shortened.
 """
 
 from __future__ import annotations
@@ -40,6 +41,41 @@ DOWNSTREAM_SCENARIOS = ("bias", "rare")
 ROBUST_CASES = ("saturated", "tiny", "class_absent", "float32", "float64")
 
 
+def git_sha():
+    """Return the checked-out commit, or an empty string outside a git checkout."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return result.stdout.strip()
+
+
+def _clean_traceback(text):
+    """Replace local absolute paths with stable placeholders."""
+    candidates = [
+        (sys.prefix, "<env>"),
+        (sys.base_prefix, "<python>"),
+        (str(HERE.resolve().parent), "<repo>"),
+        (str(Path.home()), "~"),
+    ]
+    replacements, seen = [], set()
+    for prefix, label in candidates:
+        if not prefix or prefix == os.sep:
+            continue
+        try:
+            prefix = str(Path(prefix).resolve())
+        except OSError:
+            pass
+        if prefix not in seen:
+            replacements.append((prefix, label))
+            seen.add(prefix)
+    for prefix, label in sorted(replacements, key=lambda item: len(item[0]), reverse=True):
+        text = text.replace(prefix, label)
+    return text
+
+
 def hardware():
     cpu = platform.processor() or platform.machine()
     try:
@@ -48,7 +84,11 @@ def hardware():
     except (OSError, StopIteration):
         pass
     return dict(
-        cpu=cpu, cores=os.cpu_count(), threads=torch.get_num_threads(), torch=torch.__version__
+        cpu=cpu,
+        logical_cpus=os.cpu_count(),
+        threads=torch.get_num_threads(),
+        torch=torch.__version__,
+        git_sha=git_sha(),
     )
 
 
@@ -141,7 +181,7 @@ def calibration(a):
                         row.update(scores(p, yt, C), **independent_scores(p, yt))
                         row["argmax_kept"] = (p.argmax(1) == zt.argmax(1)).float().mean().item()
                     except Exception:  # noqa: BLE001
-                        row["error"] = traceback.format_exc()
+                        row["error"] = _clean_traceback(traceback.format_exc())
                     rows.append(row)
                 print(scenario, C, seed, flush=True)
     write(a.out, rows)
@@ -208,7 +248,7 @@ def downstream(a):
                     p = m.predict(zt)
                     row.update(downstream_scores(p, yt, C, reference))
                 except Exception:  # noqa: BLE001
-                    row["error"] = traceback.format_exc()
+                    row["error"] = _clean_traceback(traceback.format_exc())
                 rows.append(row)
             print("downstream", scenario, seed, flush=True)
     write(a.out, rows)
@@ -288,7 +328,7 @@ def robustness(a):
                     row["status"] = "oom"
                 except Exception:  # noqa: BLE001
                     row["status"] = "error"
-                    row["error"] = traceback.format_exc()
+                    row["error"] = _clean_traceback(traceback.format_exc())
                 rows.append(row)
                 print("robustness", case, seed, name, row["status"], flush=True)
     write(a.out, rows)
@@ -368,7 +408,8 @@ def scaling(a):
                     row.update(status="ok", **json.loads(r.stdout.strip().splitlines()[-1]))
                 else:
                     row.update(
-                        status="oom" if r.returncode == -9 else "error", error=r.stderr[-2000:]
+                        status="oom" if r.returncode == -9 else "error",
+                        error=_clean_traceback(r.stderr[-2000:]),
                     )
             except subprocess.TimeoutExpired:
                 row["status"] = "timeout"
@@ -413,9 +454,10 @@ NOTES = """## Reading these results
 * **netcal pitfall.** With float32 probabilities `TemperatureScaling.fit` leaves T = 1 without a
   warning; the adapter casts to float64. Its `T` multiplies the logits, Fiducio's divides them.
 * **Defaults.** Each library runs with its default optimiser budget and no per-library tuning.
-* **Version labels.** Versions are read from the installed distribution metadata when a row is
-  written. An editable install keeps the metadata from install time, so reinstall the package
-  before a run; the versions above belong to the numbers below.
+* **Version labels.** Versions are read from the installed distribution metadata and the source
+  commit from the git checkout when a row is written. An editable install keeps the metadata
+  from install time, so reinstall the package before a run; the versions and commit above
+  belong to the numbers below.
 """
 
 
@@ -437,6 +479,38 @@ def fmt(mean, ci, p=4):
     return f"{one(mean)} ± {one(ci)}"
 
 
+def _fmt_seconds(values):
+    lo, hi = f"{min(values):.2f} s", f"{max(values):.2f} s"
+    return lo if lo == hi else f"{min(values):.2f}–{max(values):.2f} s"
+
+
+def _size_span(sizes):
+    return (
+        f"at {sizes[0]:,} voxels"
+        if len(sizes) == 1
+        else f"from {sizes[0]:,} to {sizes[-1]:,} voxels"
+    )
+
+
+def _axis_threads(frames):
+    parts = []
+    for label, frame in frames:
+        if "threads" not in frame.columns:
+            continue
+        values = sorted({int(v) for v in frame["threads"].dropna().unique()})
+        if values:
+            parts.append(f"{label} " + "/".join(str(v) for v in values))
+    return parts
+
+
+FIDUCIO_NAMES = {
+    "TS": "temperature scaling",
+    "VS": "vector scaling",
+    "MS": "matrix scaling",
+    "DC": "Dirichlet calibration",
+}
+
+
 def report(a):
     import pandas as pd
 
@@ -444,6 +518,8 @@ def report(a):
     sc = pd.read_csv(HERE / "results/scaling.csv")
     ds = pd.read_csv(HERE / "results/downstream.csv")
     rb = pd.read_csv(HERE / "results/robustness.csv")
+    gpu_path = HERE / "results/scaling-gpu.csv"
+    gpu = pd.read_csv(gpu_path) if gpu_path.exists() else None
     ok = cal[cal["error"].isna()] if "error" in cal else cal
     dsok = ds[ds["error"].isna()] if "error" in ds else ds
     plots.draw_all(ok, sc, HERE.parent / "docs/assets/benchmark")
@@ -455,6 +531,7 @@ def report(a):
         "",
     ]
     v = {}
+    frames = [cal, ds, rb, sc] + ([gpu] if gpu is not None else [])
     for frame in (cal, ds, rb):
         if "lib_version" not in frame:
             continue
@@ -462,18 +539,37 @@ def report(a):
             if isinstance(r.lib_version, str) and r.lib_version:
                 v.setdefault(r.lib, r.lib_version)
     hw = cal.iloc[0]
-    out += [
-        "Versions (recorded with the results): "
-        + ", ".join(f"{k} {x}" for k, x in sorted(v.items()))
-        + f", torch {hw.torch}. "
-        f"Hardware: {hw.cpu}, {hw.cores} cores, {hw.threads} torch threads.",
-        "",
-        "Note: the committed timings and memory numbers were measured on Fiducio 0.4.0 "
-        "(before 0.6.0 inference chunking/float32 parameter fixes, 0.7.0 CPU-default and "
-        "exponential temperature parameterisation, and 0.8.0's L-BFGS default for "
-        "`TemperatureScaling`). Rerun the harness for current numbers.",
-        "",
-    ]
+    logical = getattr(hw, "logical_cpus", getattr(hw, "cores", None))
+    hardware = f"Hardware: {hw.cpu}"
+    if pd.notna(logical):
+        hardware += f", {int(logical)} logical CPUs"
+    axis_threads = _axis_threads(
+        [
+            ("calibration", cal),
+            ("downstream", ds),
+            ("robustness", rb),
+            ("scaling", sc),
+            *(([("scaling (GPU)", gpu)]) if gpu is not None else []),
+        ]
+    )
+    if axis_threads:
+        hardware += "; torch threads per axis: " + ", ".join(axis_threads)
+    shas = sorted(
+        {
+            str(sha)
+            for frame in frames
+            if "git_sha" in frame.columns
+            for sha in frame["git_sha"].dropna()
+            if str(sha)
+        }
+    )
+    versions = "Versions (recorded with the results): " + ", ".join(
+        f"{k} {x}" for k, x in sorted(v.items())
+    )
+    versions += f", torch {hw.torch}"
+    if shas:
+        versions += "; source commit " + ", ".join(f"`{sha[:7]}`" for sha in shas)
+    out += [f"{versions}. {hardware}.", ""]
     dece = (ok.ece - ok.ece_indep).abs().max()
     dnll = (ok.nll - ok.nll_indep).abs().max()
     out += [NOTES.format(dece=dece, dnll=dnll)]
@@ -679,18 +775,96 @@ def report(a):
     has_scaling_plot = bool(((sc.status == "ok") & (sc.method != "identity")).any())
     out += ["## Scaling", ""]
     if has_scaling_plot:
+        ok_sc = sc[(sc.status == "ok") & (sc.method != "identity")]
+        sizes = sorted(int(n) for n in ok_sc.n.unique())
+        largest_n = sizes[-1]
+        top = ok_sc[ok_sc.n == largest_n].set_index("method")
+        fiducio_methods = [
+            name
+            for name in ("fiducio TS", "fiducio VS", "fiducio MS", "fiducio DC")
+            if name in top.index and pd.notna(top.loc[name, "fit_s"])
+        ]
+        fiducio_fits = [top.loc[name, "fit_s"] for name in fiducio_methods]
+        details = []
+        if fiducio_fits:
+            if len(fiducio_fits) == 1:
+                suffix = fiducio_methods[0].split(" ", 1)[1]
+                label = FIDUCIO_NAMES.get(suffix, suffix)
+                details.append(f"Fiducio's {label} takes {fiducio_fits[0]:.2f} s")
+            else:
+                span = _fmt_seconds(fiducio_fits)
+                if "fiducio TS" in fiducio_methods:
+                    details.append(
+                        f"Fiducio's calibrators take {span} (temperature scaling "
+                        f"{top.loc['fiducio TS', 'fit_s']:.2f} s)"
+                    )
+                else:
+                    details.append(f"Fiducio's calibrators take {span}")
+        for label, prefix in (
+            ("netcal", "netcal "),
+            ("torch-uncertainty", "torch-uncertainty "),
+            ("dirichletcal", "dirichletcal "),
+        ):
+            fits = [
+                top.loc[name, "fit_s"]
+                for name in top.index
+                if name.startswith(prefix) and pd.notna(top.loc[name, "fit_s"])
+            ]
+            if fits:
+                details.append(f"{label} {_fmt_seconds(fits)}")
+        comparison = f"At {largest_n:,} voxels " + (", ".join(details) + "." if details else "")
+        failed = sc[(sc.n == largest_n) & (sc.method != "identity") & (sc.status != "ok")]
+        if len(failed):
+            failures = ", ".join(f"{r.method} ({r.status})" for r in failed.itertuples())
+            comparison += f" Failed at {largest_n:,} voxels: {failures}."
+        memory = ""
+        if "peak_rss_mb" in top.columns:
+            dirichlet_mem = [
+                top.loc[name, "peak_rss_mb"]
+                for name in top.index
+                if name.startswith("dirichletcal ") and pd.notna(top.loc[name, "peak_rss_mb"])
+            ]
+            fiducio_mem = [
+                top.loc[name, "peak_rss_mb"]
+                for name in top.index
+                if name.startswith("fiducio ") and pd.notna(top.loc[name, "peak_rss_mb"])
+            ]
+            if dirichlet_mem and fiducio_mem:
+                d_mem, f_mem = max(dirichlet_mem), max(fiducio_mem)
+                if d_mem >= 2 * f_mem:
+                    memory = (
+                        f" Fiducio's peak memory ({f_mem:,.0f} MB) stays far below "
+                        f"dirichletcal's ({d_mem:,.0f} MB)."
+                    )
+                elif d_mem > f_mem:
+                    memory = (
+                        f" Fiducio's peak memory ({f_mem:,.0f} MB) stays below "
+                        f"dirichletcal's ({d_mem:,.0f} MB)."
+                    )
+                else:
+                    memory = (
+                        f" Fiducio's peak memory reaches {f_mem:,.0f} MB, against "
+                        f"dirichletcal's {d_mem:,.0f} MB."
+                    )
+        thread_values = (
+            sorted({int(v) for v in sc["threads"].dropna().unique()})
+            if "threads" in sc.columns
+            else []
+        )
+        if len(thread_values) == 1:
+            thread_note = f"Torch methods run with {thread_values[0]} threads (`--threads`);"
+        else:
+            thread_note = "Torch methods run with the recorded `--threads` count;"
         out += [
-            figure("tradeoff", "Fit time against peak memory at one million voxels"),
-            figure("scaling", "Fit time and peak memory from 100 thousand to one million voxels"),
+            figure("tradeoff", f"Fit time against peak memory at {largest_n:,} voxels"),
+            figure("scaling", f"Fit time and peak memory {_size_span(sizes)}"),
             "Scenario `over`, 4 classes, one process per row.",
             "",
             "Fit times reflect each library's default optimiser budget at the recorded version "
-            "(on Fiducio 0.4.0, temperature scaling defaulted to Adam with `max_iter=200`, which "
-            "dominated its 1M-voxel fit time; Fiducio 0.8.0 switched `TemperatureScaling` to "
-            "L-BFGS by default). At 1M voxels the recorded 0.4.0 calibrators take tens of "
-            "seconds against under a second for netcal, though peak memory stays far below "
-            "dirichletcal's. Torch methods run with the "
-            "`--threads` count (4 by default); the numpy/JAX baselines use their own thread pools, "
+            "(Fiducio 0.8.0 switched `TemperatureScaling` to L-BFGS by default). "
+            + comparison
+            + memory
+            + f" {thread_note} the numpy/JAX baselines use their own thread pools, "
             "which the harness does not restrict. Fit seconds cover `fit` only, after a "
             "2 000-voxel warm-up, with imports outside the timer; peak RSS is the whole process "
             "high-water mark.",
@@ -707,9 +881,7 @@ def report(a):
             "",
         ]
     out += [*scaling_table(sc), ""]
-    gpu_path = HERE / "results/scaling-gpu.csv"
-    if gpu_path.exists():
-        gpu = pd.read_csv(gpu_path)
+    if gpu is not None:
         has_gpu_plot = bool(((gpu.device == "cuda") & (gpu.status == "ok")).any())
         out += [
             "## Scaling (GPU)",
@@ -730,6 +902,36 @@ def report(a):
                 f"{int(gpu.reps.iloc[0])} repetitions; no spread is shown.",
                 "",
             ]
+            if "peak_vram_mb" in gpu.columns:
+                gpu_ok = gpu[(gpu.device == "cuda") & (gpu.status == "ok")]
+                if not gpu_ok.empty:
+                    gpu_n = int(gpu_ok.n.max())
+                    gpu_top = gpu_ok[gpu_ok.n == gpu_n].set_index("method")
+                    if "fiducio TS" in gpu_top.index and "torch-uncertainty TS" in gpu_top.index:
+                        f_vram = gpu_top.loc["fiducio TS", "peak_vram_mb"]
+                        t_vram = gpu_top.loc["torch-uncertainty TS", "peak_vram_mb"]
+                        if pd.notna(f_vram) and pd.notna(t_vram):
+                            f_fit = gpu_top.loc["fiducio TS", "fit_s"]
+                            t_fit = gpu_top.loc["torch-uncertainty TS", "fit_s"]
+                            if pd.notna(f_fit) and pd.notna(t_fit):
+                                speed = (
+                                    f"At {gpu_n:,} voxels Fiducio's temperature scaling fits in "
+                                    f"{f_fit:.2f} s against {t_fit:.2f} s for "
+                                    "torch-uncertainty's"
+                                )
+                            else:
+                                speed = f"At {gpu_n:,} voxels Fiducio's temperature scaling"
+                            if f_vram > t_vram:
+                                sentence = (
+                                    f"{speed}, but peaks at {f_vram:.1f} MB VRAM against "
+                                    f"{t_vram:.1f} MB: the faster fit uses more GPU memory."
+                                )
+                            else:
+                                sentence = (
+                                    f"{speed}, and peaks at {f_vram:.1f} MB VRAM against "
+                                    f"{t_vram:.1f} MB."
+                                )
+                            out += [sentence, ""]
         else:
             out += ["No successful CUDA rows; graph omitted.", ""]
         out += [*scaling_table(gpu), ""]
@@ -739,12 +941,14 @@ def report(a):
         FEATURES,
         "## Reproduce",
         "",
+        "Run from a repository checkout: `benchmarks/` is not shipped in the sdist.",
+        "",
         "```bash",
         "cd benchmarks",
         "pip install -r requirements.txt  # Python 3.12 or 3.13",
         "python run.py calibration && python run.py scaling && "
         "python run.py downstream && python run.py robustness && python run.py report",
-        "# with a CUDA build of torch, for the GPU table:",
+        "# with a CUDA build of torch (2.15.0 + cu132), for the GPU table:",
         "python run.py scaling --device cuda --out results/scaling-gpu.csv && python run.py report",
         "```",
         "",

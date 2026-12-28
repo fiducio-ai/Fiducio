@@ -15,6 +15,7 @@ import data
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FixedLocator, MaxNLocator, NullFormatter, ScalarFormatter
+from matplotlib.transforms import Bbox
 
 plt.switch_backend("Agg")  # figures are written to files, never shown
 
@@ -212,6 +213,81 @@ def scaling(sc, mode, path):
     plt.close(fig)
 
 
+def _label_points(fig, ax, entries):
+    """Annotate each ``(x, y, label, colour)`` point, trying offsets until labels do not collide."""
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    pad = 7 * fig.dpi / 72  # marker radius plus edge, in display pixels
+    occupied = []
+    for x, y, _label, _colour in entries:
+        px, py = ax.transData.transform((x, y))
+        occupied.append(Bbox.from_extents(px - pad, py - pad, px + pad, py + pad))
+    axes_box = ax.get_window_extent(renderer)
+    offsets = [
+        (8, 6),
+        (8, -12),
+        (-8, 6),
+        (-8, -12),
+        (8, 16),
+        (-8, 16),
+        (8, -22),
+        (-8, -22),
+        (14, 0),
+        (-14, 0),
+        (18, 10),
+        (-18, 10),
+        (18, -16),
+        (-18, -16),
+        (0, 14),
+        (0, -18),
+        (24, 18),
+        (-24, 18),
+        (24, -24),
+        (-24, -24),
+    ]
+    for x, y, label, colour in entries:
+        placed = None
+        for dx, dy in offsets:
+            ha = "center" if dx == 0 else ("left" if dx > 0 else "right")
+            va = "center" if dy == 0 else ("bottom" if dy > 0 else "top")
+            text = ax.annotate(
+                label,
+                (x, y),
+                textcoords="offset points",
+                xytext=(dx, dy),
+                ha=ha,
+                va=va,
+                color=colour,
+                fontsize=9,
+                zorder=5,
+            )
+            box = text.get_window_extent(renderer).expanded(1.08, 1.12)
+            if (
+                any(box.overlaps(other) for other in occupied)
+                or not axes_box.contains(box.x0, box.y0)
+                or not axes_box.contains(box.x1, box.y1)
+            ):
+                text.remove()
+                continue
+            placed = box
+            break
+        if placed is None:
+            dx, dy = offsets[0]
+            text = ax.annotate(
+                label,
+                (x, y),
+                textcoords="offset points",
+                xytext=(dx, dy),
+                ha="left",
+                va="bottom",
+                color=colour,
+                fontsize=9,
+                zorder=5,
+            )
+            placed = text.get_window_extent(renderer)
+        occupied.append(placed)
+
+
 def tradeoff(sc, mode, path):
     """Fit time against peak memory at the largest size; lower left is better."""
     t = _setup(mode)
@@ -220,11 +296,13 @@ def tradeoff(sc, mode, path):
         Path(path).unlink(missing_ok=True)
         return
     sc = sc[sc.n == sc.n.max()]
-    fig, ax = plt.subplots(figsize=(8, 5.4))
+    fig, ax = plt.subplots(figsize=(8, 5.8))
     _clean(ax, t, grid="both")
     ax.set_xscale("log")
     ax.set_yscale("log")
-    for lib, (_c, _d, marker) in LIBS.items():
+    entries = []
+    # Draw Fiducio last so its marker sits above netcal's where the two TS points overlap.
+    for lib in reversed(list(LIBS)):
         g = sc[sc.lib == lib]
         if g.empty:
             continue
@@ -232,34 +310,37 @@ def tradeoff(sc, mode, path):
         ax.plot(
             g.fit_s,
             g.peak_rss_mb,
-            marker,
+            LIBS[lib][2],
             color=c,
             markeredgecolor=t["surface"],
             markeredgewidth=1.2,
             markersize=11,
             linestyle="",
         )
-        names = ", ".join(m.split(" ")[-1] for m in g.method)
-        ax.annotate(
-            f"{lib}\n{names}",
-            (g.fit_s.mean(), g.peak_rss_mb.mean()),
-            textcoords="offset points",
-            xytext=(12, 8),
-            color=t["ink"],
-            fontsize=9,
-        )
+        for r in g.itertuples():
+            entries.append((r.fit_s, r.peak_rss_mb, r.method.split(" ")[-1], c))
+    entries.sort(key=lambda item: (item[0], item[1]))
+    ax.set_xlim(ax.get_xlim()[0] * 0.7, ax.get_xlim()[1] * 2.2)
+    ax.set_ylim(ax.get_ylim()[0] * 0.7, ax.get_ylim()[1] * 1.6)
+    _plain_log(ax.xaxis, [0.5, 1, 2, 5, 10, 20])
+    _plain_log(ax.yaxis, [400, 600, 1000, 2000, 5000, 10000])
     ax.set_xlabel("fit time (s, log scale)")
     ax.set_ylabel("peak memory (MB, log scale)")
-    ax.set_xlim(ax.get_xlim()[0] * 0.7, ax.get_xlim()[1] * 2.2)
-    _plain_log(ax.xaxis, [0.5, 1, 2, 5, 10, 20])
-    _plain_log(ax.yaxis, [400, 600, 1000, 2000, 5000])
     ax.set_title(
         f"Cost of fitting {int(sc.n.max()):,} voxels, 4 classes: lower left is better",
         color=t["ink"],
         fontsize=12,
         loc="left",
     )
-    fig.tight_layout()
+    _label_points(fig, ax, entries)
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.legend(
+        handles=_legend_handles(mode),
+        loc="lower center",
+        ncol=4,
+        frameon=False,
+        labelcolor=t["ink2"],
+    )
     fig.savefig(path, dpi=180)
     plt.close(fig)
 

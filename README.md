@@ -127,10 +127,10 @@ voxels):
 
 "not evaluated" means the capability was not tested for the benchmark page,
 not that the library lacks it; "n/a" means no vector-scaling method was tested
-for that library. Benchmark timings and memory were measured on Fiducio 0.4.0
-with Adam temperature scaling, so rerun `benchmarks/` for current numbers; see
-the [Benchmark](https://fiducio-ai.github.io/Fiducio/benchmark/) for the
-protocol, versions and caveats.
+for that library. The committed benchmark results and timings were measured on
+Fiducio 0.8.1; see the
+[Benchmark](https://fiducio-ai.github.io/Fiducio/benchmark/) for the protocol,
+recorded versions and caveats.
 
 ## Accepted tensor shapes
 

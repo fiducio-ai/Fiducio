@@ -86,9 +86,7 @@ def safe_log(probs: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
 
 def validate_ignore_index(ignore_index: object) -> int:
     """Validate a hard-label ``ignore_index`` as an int64-representable integer."""
-    if isinstance(ignore_index, (bool, np.bool_)) or not isinstance(
-        ignore_index, numbers.Integral
-    ):
+    if isinstance(ignore_index, (bool, np.bool_)) or not isinstance(ignore_index, numbers.Integral):
         raise TypeError(f"ignore_index must be an int, got {ignore_index!r}")
     value = int(ignore_index)
     if not -(1 << 63) <= value <= (1 << 63) - 1:

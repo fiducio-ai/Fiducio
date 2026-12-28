@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **SegFormer Colab quickstart split**: replaced the 12-image random 6/3/3 split
+  (which could leave semantic groups in only one split and let `MS` overfit the
+  calibration class priors) with a class-coverage-stratified split over 48
+  images, voxel-count reporting per group, and a guard that restricts
+  `compare_calibrators` to argmax-preserving candidates if a split still misses a
+  group (for example with the tiny fallback dataset).
+
 ## [0.8.0] - 2026-12-27
 
 ### Added

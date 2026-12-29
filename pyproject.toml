@@ -71,6 +71,7 @@ dev = [
   "matplotlib>=3.5",
 ]
 build = ["build>=1.0", "twine>=6.0", "setuptools>=77.0.3", "wheel"]
+bench = ["pytest-codspeed>=5.1"]
 
 [tool.uv]
 required-version = ">=0.12.3"

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **CodSpeed benchmarks**: `benchmarks/perf/` measures calibrator fit/transform,
+  calibration and boundary-aware metrics, `segmentation_audit` and `diagnose` with
+  pytest-codspeed (`bench` dependency group); the `CodSpeed` workflow runs them on
+  pull requests and `main`.
+
 ### Fixed
 
 - **Strict `ignore_index` validation**: calibrators, metrics, `diagnose`,

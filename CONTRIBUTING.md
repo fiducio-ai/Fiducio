@@ -46,6 +46,25 @@ for every environment.
 These checks should pass before opening a pull request. New behaviour needs
 tests, and public API changes should be reflected in `docs/` and `CHANGELOG.md`.
 
+## Performance benchmarks
+
+`benchmarks/perf/` holds [pytest-codspeed](https://codspeed.io/docs/reference/pytest-codspeed)
+benchmarks of calibrator fit/transform, the calibration and boundary-aware
+metrics, `segmentation_audit` and `diagnose`. The `CodSpeed` workflow runs them
+in CPU simulation on every pull request and on `main`, and
+[CodSpeed](https://app.codspeed.io/fiducio-ai/Fiducio) reports changes on the
+pull request. To run them locally:
+
+```bash
+uv sync --locked --group bench
+uv run --no-sync pytest benchmarks/perf --codspeed
+```
+
+Without the [`codspeed` CLI](https://codspeed.io/docs/cli) this only times the
+benchmarks on your machine; `codspeed run -m simulation -- uv run --no-sync pytest
+benchmarks/perf --codspeed` gives the same measurement as CI. The comparison harness
+in `benchmarks/` (`run.py`) is separate and measures Fiducio against other libraries.
+
 ## Adding a calibrator
 
 Calibrators subclass `fiducio.Calibrator` (or a shared helper base) and must:

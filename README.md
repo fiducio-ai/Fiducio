@@ -8,6 +8,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](https://github.com/fiducio-ai/Fiducio/blob/main/LICENSE)
 [![Paper](https://img.shields.io/badge/TMLR-2026-b31b1b)](https://openreview.net/forum?id=xwNoSNxgxV)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/fiducio-ai/Fiducio/blob/main/notebooks/quickstart_segformer_colab.ipynb)
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/fiducio-ai/Fiducio?utm_source=badge)
 
 **Fiducio** is a model-agnostic Python library of **post-hoc calibrators for 2D
 and 3D semantic segmentation**. It fits a probability transform on the logits or

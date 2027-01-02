@@ -20,6 +20,8 @@ from ..utils.tensors import positive_finite
 
 #: Floor applied to every fitted temperature (and the initial value).
 _T_EPS = 1e-6
+#: Upper cap applied to the initial stored temperature so float32 serialization stays finite.
+_T_MAX = float(torch.finfo(torch.float32).max)
 #: Safe float32 log-temperature bounds so ``exp(raw_t)`` never overflows during
 #: L-BFGS strong-Wolfe line search (``exp(85) ~= 8.2e36 < float32.max``).
 _RAW_T_MIN = -30.0

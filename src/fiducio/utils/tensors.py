@@ -450,21 +450,23 @@ def two_channel_from_binary(scores: ArrayLike, *, input_type: str = "logits") ->
         softmax equals ``[1 - sigmoid(z), sigmoid(z)]``. ``"probs"`` — a
         probability ``p``; returns ``[1 - p, p]``.
     """
-    x = to_tensor(scores, dtype=torch.float32)
-    if x.ndim < 2 or x.shape[1] != 1:
+    raw = to_tensor(scores)
+    if raw.ndim < 2 or raw.shape[1] != 1:
         raise ValueError(
             "scores must have a singleton class axis at dimension 1, i.e. shape "
-            f"(B, 1, *spatial); got {tuple(x.shape)}"
+            f"(B, 1, *spatial); got {tuple(raw.shape)}"
         )
     if input_type == "logits":
+        x = raw.to(dtype=torch.float32)
         return torch.cat([torch.zeros_like(x), x], dim=1)
     if input_type == "probs":
-        if not bool(torch.isfinite(x).all()):
+        if not bool(torch.isfinite(raw).all()):
             raise ValueError("scores contain non-finite values (nan/inf)")
-        if bool((x < 0.0).any()) or bool((x > 1.0).any()):
+        if bool((raw < 0.0).any()) or bool((raw > 1.0).any()):
             raise ValueError(
                 "input_type='probs' but scores fall outside [0, 1]; "
                 "pass input_type='logits' for unnormalised sigmoid logits"
             )
+        x = raw.to(dtype=torch.float32)
         return torch.cat([1.0 - x, x], dim=1)
     raise ValueError(f"input_type must be 'logits' or 'probs', got {input_type!r}")

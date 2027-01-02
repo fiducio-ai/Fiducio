@@ -11,7 +11,7 @@ from ..base import Calibrator, DeviceLike
 from ..registry import register_calibrator
 from ..utils import class_last_flatten, restore_class_first, safe_log
 from ..utils.tensors import positive_finite
-from ._optim import _T_EPS, fit_temperature, minimize, resolve_optimizer
+from ._optim import _T_EPS, _T_MAX, fit_temperature, minimize, resolve_optimizer
 
 _EPS = 1e-12
 _W_INIT = 1e-3
@@ -93,7 +93,7 @@ class EnsembleTemperatureScaling(Calibrator):
         self.init_temperature = positive_finite(init_temperature, "init_temperature")
         self.optimizer, self.lr, self.max_iter = resolve_optimizer(optimizer, lr, max_iter)
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
-        self.temperature: float = max(float(init_temperature), _T_EPS)
+        self.temperature: float = min(max(float(init_temperature), _T_EPS), _T_MAX)
         self.weights: torch.Tensor = torch.tensor(
             [1.0, 0.0, 0.0], dtype=torch.float32, device=self.device
         )

@@ -34,6 +34,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ValueError` rather than `TypeError`.
 - **Refit state cleanup**: `_commit_candidate` clears stale instance
   attributes and `__slots__` values deleted during fitting.
+- **Isotonic bin-mean bounds**: `BinaryIsotonicCalibration` bounds each fitted
+  bin's mean score by its bin extremes so float64 prefix-sum rounding cannot
+  drift past `[0, 1]` and produce an unloadable checkpoint.
+- **CMSap inference-mode cache safety**: `_ClassConditionalBase._competitor_indices`
+  disables inference mode when populating its cache, preventing a cold-cache
+  `transform()` under `torch.inference_mode()` from breaking subsequent fits.
+- **Persistence state checks & extreme `init_temperature`**: `save_calibrator`
+  validates built-in calibrator state before creating directories or writing
+  files, and `TemperatureScaling` / `EnsembleTemperatureScaling` cap the
+  initial stored temperature at `float32.max` so unfitted checkpoints with very
+  large `init_temperature` reload cleanly.
+- **Strict preservation-flag validation**: `compare_calibrators` requires
+  `bool` / `numpy.bool_` for `require_argmax_preserving` and
+  `require_order_preserving` instead of silently coercing non-booleans.
+- **`diagnose` threshold normalization & buffer-only devices**: `diagnose`
+  normalizes `dice_failure_threshold` and `min_class_fraction` to Python
+  `float` (keeping `to_dict()` JSON-serializable for `np.float32`/`Fraction`)
+  and resolves `device=None` from model buffers when a module has no parameters.
+- **`two_channel_from_binary(..., input_type="probs")`**: validates finiteness
+  and `[0, 1]` range before downcasting `float64` inputs to `float32`.
 
 ### Docs
 

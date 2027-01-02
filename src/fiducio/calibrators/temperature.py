@@ -9,7 +9,7 @@ import torch
 from ..base import Calibrator, DeviceLike
 from ..registry import register_calibrator
 from ..utils.tensors import positive_finite
-from ._optim import _T_EPS, fit_temperature, resolve_optimizer
+from ._optim import _T_EPS, _T_MAX, fit_temperature, resolve_optimizer
 
 
 @register_calibrator("temperature_scaling")
@@ -87,7 +87,7 @@ class TemperatureScaling(Calibrator):
         self._default_lr = self.lr
         self._default_max_iter = self.max_iter
         self._init_stopping(self.optimizer, patience, min_delta, lr_patience, lr_factor)
-        self.temperature: float = max(float(init_temperature), _T_EPS)
+        self.temperature: float = min(max(float(init_temperature), _T_EPS), _T_MAX)
 
     def _refresh_stopping(self) -> None:
         if (

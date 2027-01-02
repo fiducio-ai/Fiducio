@@ -363,6 +363,16 @@ def compare_calibrators(
     n_bins_int = _validate_n_bins(n_bins)
     if not isinstance(rank_by, str) or rank_by not in _VALID_METRICS:
         raise ValueError(f"rank_by must be one of {_VALID_METRICS}, got {rank_by!r}")
+    if not isinstance(require_argmax_preserving, (bool, np.bool_)):
+        raise ValueError(
+            "require_argmax_preserving must be a bool, "
+            f"got {type(require_argmax_preserving).__name__}"
+        )
+    if not isinstance(require_order_preserving, (bool, np.bool_)):
+        raise ValueError(
+            "require_order_preserving must be a bool, "
+            f"got {type(require_order_preserving).__name__}"
+        )
 
     resolved_device = resolve_device(device)
     cal_preds, cal_tgts, cal_msk, cal_classes, cal_soft, _ = _prepare_split(

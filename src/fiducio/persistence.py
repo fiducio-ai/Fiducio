@@ -223,6 +223,9 @@ def save_calibrator(calibrator: Calibrator, path: PathLike) -> None:
     if os.path.isdir(path):
         raise ValueError(f"calibrator path is a directory: {path}")
     config = calibrator.get_config()
+    state = _to_cpu(calibrator._get_state())
+    if type(calibrator).__module__.startswith("fiducio."):
+        _validate_state(calibrator, state, calibrator.num_classes, calibrator.is_fitted)
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
@@ -235,7 +238,7 @@ def save_calibrator(calibrator: Calibrator, path: PathLike) -> None:
         "config": config,
         "num_classes": calibrator.num_classes,
         "fitted": calibrator.is_fitted,
-        "state": _to_cpu(calibrator._get_state()),
+        "state": state,
     }
     # A unique, exclusively created name keeps concurrent saves from colliding.
     tmp_path = f"{path}.{os.getpid()}.{uuid.uuid4().hex}.tmp"

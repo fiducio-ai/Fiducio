@@ -129,6 +129,7 @@ class _ClassConditionalBase(Calibrator):
 
     @staticmethod
     @lru_cache(maxsize=64)
+    @torch.inference_mode(False)
     def _competitor_indices(num_classes: int, device: torch.device) -> torch.Tensor:
         base = torch.arange(num_classes, device=device)
         return torch.stack([base[base != c] for c in range(num_classes)], dim=0)

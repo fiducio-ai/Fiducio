@@ -295,7 +295,7 @@ inference runs on a GPU:
 ```python
 from fiducio import TemperatureScaling, load_calibrator
 
-# Earlier stopping on val_loader requires patience/lr_patience; without them
+# Early stopping on val_loader requires patience/lr_patience; without them
 # TemperatureScaling() uses L-BFGS. Use the same input_type for fit and inference.
 calibrator = TemperatureScaling(
     input_type="probs",

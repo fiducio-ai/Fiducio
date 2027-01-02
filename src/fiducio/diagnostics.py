@@ -28,6 +28,7 @@ from .metrics.calibration import (
     negative_log_likelihood,
 )
 from .plots import _draw_reliability, _require_matplotlib
+from .sampling import _resolve_inference_device
 from .utils import to_tensor, validate_ignore_index, validate_predictions, validate_targets
 from .utils.tensors import prepare_targets, validation_positions
 
@@ -539,7 +540,7 @@ def diagnose(
         With the DataLoader path, pass per-batch masks in the batch instead.
     device:
         Device for the DataLoader path's batches (default: the device of the model's
-        first parameter, otherwise CPU). Ignored for tensor inputs.
+        first parameter or buffer, otherwise CPU). Ignored for tensor inputs.
     n_bins:
         Number of equal-width confidence bins for ECE and the reliability curve
         (default 15), an integer >= 1.
@@ -614,12 +615,14 @@ def diagnose(
         or not 0.0 <= min_class_fraction <= 1.0
     ):
         raise ValueError("min_class_fraction must be a number in [0, 1]")
+    min_class_fraction = float(min_class_fraction)
     if (
         isinstance(dice_failure_threshold, bool)
         or not isinstance(dice_failure_threshold, numbers.Real)
         or not 0.0 <= dice_failure_threshold <= 1.0
     ):
         raise ValueError("dice_failure_threshold must be a number in [0, 1]")
+    dice_failure_threshold = float(dice_failure_threshold)
 
     acc: _Accumulator | None = None
     if isinstance(logits, torch.nn.Module):
@@ -638,10 +641,7 @@ def diagnose(
             raise ValueError(
                 "labels must be a DataLoader when logits is a torch.nn.Module"
             ) from exc
-        if device is None:
-            first_param = next(iter(model.parameters()), None)
-            device = first_param.device if first_param is not None else torch.device("cpu")
-        batch_device = torch.device(device)
+        batch_device = _resolve_inference_device(model, device)
         for batch in batches:
             try:
                 items = list(batch)

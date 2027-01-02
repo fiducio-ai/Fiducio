@@ -104,6 +104,10 @@ class BinaryIsotonicCalibration(Calibrator):
         score_sum = torch.cat([scores.new_zeros(1), scores.cumsum(0)])
         target_sum = torch.cat([targets.new_zeros(1), targets.cumsum(0)])
         x = (score_sum[ends] - score_sum[starts]) / weights
+        # Prefix-sum subtraction can drift a few ULPs past a bin's endpoints
+        # (including above 1.0); bounding by each bin's extremes preserves both
+        # [0, 1] and strict monotonicity since ties never cross bins.
+        x = torch.maximum(torch.minimum(x, scores[ends - 1]), scores[starts])
         means = (target_sum[ends] - target_sum[starts]) / weights
         # PAVA touches at most n_bins points; CPU lists avoid a GPU sync per merge.
         blocks: list[tuple[float, int, int]] = []
